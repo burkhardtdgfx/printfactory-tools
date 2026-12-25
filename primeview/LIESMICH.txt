@@ -1,5 +1,69 @@
-﻿PrimeView 1.16.31 – PDF-Viewer und Produktionsvorbereitung (bis 1.7.14: PageView)
+﻿PrimeView 1.16.33 – PDF-Viewer und Produktionsvorbereitung (bis 1.7.14: PageView)
 ================================================================================
+
+NEU IN 1.16.33
+--------------
+- Selektive Farbkorrektur (346): Bild bearbeiten › „Farbe und Tonwert“ › aufklappbarer Abschnitt „Selektive Farbe“
+  unter der Gradationskurve.
+  - Bereiche: Rot, Gelb, Grün, Cyan, Blau, Magenta, Weiß, Neutral, Schwarz (wie Photoshop) und drei eigene Bereiche.
+    Mehrere Bereiche wirken gleichzeitig, veränderte sind in der Liste mit „•“ markiert.
+  - Eigener Bereich: Farbtonbalken mit vier Griffen (innen = voll erfasst, außen = Ende des weichen Übergangs; Ziehen
+    im Bereich verschiebt den Farbton, Klick daneben setzt die Mitte), dazu Mindestsättigung (hält Grau heraus) und
+    Helligkeitsbereich. Ausgewählt wird nach Farbton, Buntheit und Helligkeit (LCh).
+  - „⌖ Wählen“: Klick ins Bild „vorher“ – bei festen Bereichen wird der passende gewählt, beim eigenen Bereich wird der
+    Farbton der Stelle die Mitte; Umschalt+Klick erweitert, Alt+Klick verkleinert den Bereich.
+  - „Auswahl zeigen“: im Bild „nachher“ ist alles außerhalb des Bereichs grau.
+  - Regler je Bereich, umschaltbar: „Farbton/Sättigung“ (Farbton ±180°, Sättigung, Helligkeit) und „CMYK“
+    (Cyan/Magenta/Gelb/Schwarz ±100 %, relativ = im Verhältnis zum vorhandenen Anteil, absolut = fester Zuschlag).
+  - CMYK-Bilder: C/M/Y/K wirken direkt auf den Kanälen, der Schwarzaufbau bleibt. Farbton/Sättigung/Helligkeit
+    rechnen über Lab mit dem CMYK-Profil, übertragen wird nur die Änderung je Kanal – Pixel außerhalb des Bereichs und
+    reines Schwarz bleiben unverändert. Ohne Profil: Näherung, Schwarz bleibt.
+  - RGB-Bilder: C/M/Y über die Gegenfarben (C = 1 − Rot …), Schwarz wirkt auf alle drei.
+  - Reihenfolge: nach Tonwertkorrektur/Kurve/Helligkeit/Kontrast/Sättigung, vor Körnung. Wie alles in „Bild
+    bearbeiten“ jederzeit neu einstellbar (gerechnet vom Original). Graustufen-, Lab- und Spotfarben-Bilder: ohne
+    Wirkung (Hinweis).
+- Bild bearbeiten zeigt alle Ansichten so ausgerichtet wie die Hauptanzeige (347): vorher/nachher, Lupe, Druckgröße
+  (Körnung), Retusche/Radierer. Gedrehte oder gespiegelte Platzierung und Seitendrehung werden berücksichtigt (wie
+  schon beim Freistellen). Pipetten, Pinselstriche und Ausschnitte werden umgerechnet; gespeichert wird weiter in der
+  Lage des Bildes, frühere Bearbeitungen bleiben gültig.
+- Deckkraftverläufe (348): Flächen und Bilder, die über eine weiche Maske mit Grauverlauf nach und nach durchsichtig
+  werden (InDesign-Verlaufsweiche, Illustrator-Deckkraftmaske), erscheinen im Rechtsklickmenü unter „Verlauf“:
+  - „Deckkraftverlauf bearbeiten …“: Deckkraft am Anfang und am Ende (0–100 %), „Richtung umkehren“; bei mehr als zwei
+    Stufen werden die Zwischenstufen anteilig mitgeführt. Die Farbe des Objekts bleibt.
+  - „Deckkraftverlauf entfernen“: das Objekt wird wieder voll deckend.
+  Bearbeitet wird eine Kopie des Grafikzustands nur für die markierten Objekte.
+- Korrektur: Formulare (Form-XObjects), die mit einer weichen Maske aufgerufen werden und intern „Maske aus“ setzen,
+  verloren beim Aufbereiten der Seite für die Objektbearbeitung ihre Maske. Folge bis 1.16.32: Schon das Verschieben
+  irgendeines Objekts auf der Seite schrieb die Seite ohne den Verlauf (Beispiel FlowFactory-Plakat: rote Fläche deckte
+  das Foto ganz ab; Unternehmensbroschüre: Abweichungen an maskierten Stellen). Jetzt bleibt die Maske des Aufrufers
+  gültig (in PrimeView/MuPDF pixelgleich zum Original). Hinweis: Ghostscript (ProofView) stellt eine weiche Maske mit
+  CMYK-Maskengruppe nach dem Einsetzen etwas heller dar als im Original – eine Eigenheit von Ghostscript (MuPDF und die
+  PDF-Regeln: gleich).
+
+NEU IN 1.16.32
+--------------
+- Behälter wie PowerClip, Stufe 2 (210):
+  - Inhalt bearbeiten: Doppelklick auf einen Behälter (Inhalt, Behälterform oder ihre Kontur) bzw. Rechtsklick ›
+    Behälter › „Inhalt bearbeiten“. Die Seite außerhalb des Rahmens wird abgeblendet, der Rahmen blau gestrichelt, die
+    volle Größe des Inhalts magenta gestrichelt angezeigt. Nur der Inhalt ist wählbar (auch über seinen verdeckten
+    Teil); Verschieben, Skalieren, Drehen, Pfeiltasten und die Werte in der Leiste verändern nur den Inhalt, der Rahmen
+    bleibt stehen. Esc beendet und markiert wieder den ganzen Behälter, ein Klick daneben beendet ebenfalls. Jede
+    Änderung ist ein eigener Rückgängig-Schritt. Kopieren beim Ziehen (Rechtsklick/Alt) legt die Kopie wie bisher
+    außerhalb des Behälters ab.
+  - Bildrahmen aus Canva, InDesign, Illustrator u. a. werden erkannt: ein Bild mit genau einer Beschneidung, die nur
+    dieses Bild betrifft (eigene Gruppe in der Datei). Doppelklick bzw. „Inhalt bearbeiten“, „Inhalt einpassen“,
+    „Inhalt entnehmen“ und „Bild auf Behälter zuschneiden“ übernehmen den Rahmen dabei automatisch als Behälter ohne
+    sichtbare Form (wie „Behälterform entfernen“); zusammen mit der Aktion ein Rückgängig-Schritt. Eigener Befehl:
+    Behälter › „Bildrahmen als Behälter übernehmen (n)“ für alle markierten. Das Aussehen bleibt gleich (an echten
+    Dateien pixelgleich geprüft), Markierungen wie Ebenen bleiben erhalten.
+  - Nicht erkannt (bleibt wie bisher): Beschneidungen, die für mehrere Objekte gelten (z. B. der Seitenrand bei Canva),
+    mehrere Beschneidungen übereinander, Beschneidungen über Gruppen oder Text, Vektorobjekte in Masken.
+  - Objektmanager: Behälter als Knoten – der Inhalt („Inhalt: …“) und die Kontur-Kopie („Kontur des Behälters: …“)
+    stehen unter der Behälterform („Behälter: …“), die Gruppe heißt „Behälter-Gruppe“. Behälter ohne sichtbare Form
+    (auch übernommene Bildrahmen) erscheinen als eigener Knoten „Behälter ohne sichtbare Form“; Klick markiert den
+    Inhalt.
+  - Konturen im Behälter werden beim Skalieren im Bearbeitungsmodus mit der Matrix verändert (Linienbreite skaliert
+    mit, unabhängig von „Linien mitskalieren“).
 
 NEU IN 1.16.31
 --------------

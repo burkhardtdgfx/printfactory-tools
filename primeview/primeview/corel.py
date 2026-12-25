@@ -261,14 +261,15 @@ def _inline_once(instrs, res, pdf, counter, keep_groups=False):
     ca = CA = 1.0
     bm = False
     bmn = None                  # Füllmethode des Aufrufers (Name), z. B. /Multiply
+    sm = False                  # 348: Aufrufer setzt eine weiche Maske (SMask-Dictionary, z. B. Verlaufsweiche)
     astack = []
     for ins in instrs:
         if isinstance(ins, CSI):
             op0 = str(ins.operator)
             if op0 == "q":
-                astack.append((ca, CA, bm, bmn))
+                astack.append((ca, CA, bm, bmn, sm))
             elif op0 == "Q" and astack:
-                ca, CA, bm, bmn = astack.pop()
+                ca, CA, bm, bmn, sm = astack.pop()
             elif op0 == "gs" and ins.operands:
                 gsd0 = res.get("/ExtGState")
                 e0 = gsd0.get(ins.operands[0]) if isinstance(gsd0, pikepdf.Dictionary) else None
@@ -281,6 +282,8 @@ def _inline_once(instrs, res, pdf, counter, keep_groups=False):
                             b0 = str(b0[0]) if isinstance(b0, pikepdf.Array) and len(b0) else str(b0)
                             bm = b0 not in ("/Normal", "/Compatible")
                             bmn = pikepdf.Name(b0) if bm else None
+                        if "/SMask" in e0:
+                            sm = isinstance(e0.get("/SMask"), pikepdf.Dictionary)
                     except Exception:
                         pass
         if isinstance(ins, CSI) and str(ins.operator) == "Do" and ins.operands:
@@ -293,7 +296,7 @@ def _inline_once(instrs, res, pdf, counter, keep_groups=False):
                     knock = isinstance(grp, pikepdf.Dictionary) and bool(grp.get("/K", False))
                 except Exception:
                     pass
-                if ca < 1.0 or CA < 1.0 or bm or knock:
+                if ca < 1.0 or CA < 1.0 or bm or knock or sm:
                     out.append(ins)          # Gruppe bleibt erhalten
                     continue
             if x is not None and str(x.get("/Subtype")) == "/Form":
@@ -320,11 +323,18 @@ def _inline_once(instrs, res, pdf, counter, keep_groups=False):
                         for k in list(d.keys()):
                             nk = pre + k[1:]
                             v = d[k]
+                            sm_off = sm and cat == "/ExtGState" and isinstance(v, pikepdf.Dictionary) \
+                                and "/SMask" in v and not isinstance(v.get("/SMask"), pikepdf.Dictionary)
                             if cat == "/ExtGState" and isinstance(v, pikepdf.Dictionary) and (
                                     ((ca < 1.0 or CA < 1.0) and ("/ca" in v or "/CA" in v)) or (bmn is not None and
-                                                                                               _bm_normal(v))):
+                                                                                               _bm_normal(v)) or sm_off):
                                 try:
                                     v = pikepdf.Dictionary({kk: vv for kk, vv in v.items()})
+                                    if sm_off:
+                                        # 348: Form mit weicher Maske aufgerufen (Verlaufsweiche), ihr Inhalt setzt
+                                        # „/SMask /None“ – eingesetzt hebt das die Maske des Aufrufers auf; ohne den
+                                        # Schlüssel gilt sie weiter (im Koordinatensystem des Aufrufers)
+                                        del v["/SMask"]
                                     if "/ca" in v and ca < 1.0:
                                         v["/ca"] = round(float(v["/ca"]) * ca, 4)
                                     if "/CA" in v and CA < 1.0:

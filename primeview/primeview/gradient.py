@@ -450,3 +450,171 @@ def set_stops(page, idxs, stops_of):
         ins = V._obj_instrs(page, o)
         return [CSI([pikepdf.Name("/Pattern")], OP("cs")), CSI([pikepdf.Name(nm)], OP("scn"))] + list(ins)
     return _rewrite(page, objs, body)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Deckkraftverläufe (Punkt 348, seit 1.16.33): Fläche/Bild mit weicher Maske (Luminanz) im Grafikzustand, deren Gruppe
+# nur einen linearen bzw. radialen Grauverlauf malt (InDesign-Verlaufsweiche, Illustrator-Deckkraftmaske).
+# Deckkraft = Grauwert der Maske (Weiß = deckend, Schwarz = durchsichtig).
+# ---------------------------------------------------------------------------------------------------------------------
+_MASK_OPS = {"q", "Q", "cm", "gs", "g", "G", "k", "K", "rg", "RG", "cs", "CS", "sc", "scn", "SC", "SCN", "re", "W", "W*",
+             "n", "m", "l", "h", "BX", "EX", "ri", "i", "w", "J", "j", "M", "d"}
+
+
+def _mask_shading(sm):
+    """(Gruppe G, Name des Verlaufs, Verlauf) einer Luminanz-Maske, die genau einen Verlauf malt, sonst None."""
+    if not isinstance(sm, pikepdf.Dictionary) or str(sm.get("/S")) != "/Luminosity":
+        return None
+    G = sm.get("/G")
+    if not isinstance(G, pikepdf.Stream):
+        return None
+    try:
+        ops = list(pikepdf.parse_content_stream(G))
+    except Exception:
+        return None
+    shs = [i for i in ops if isinstance(i, CSI) and str(i.operator) == "sh"]
+    if len(shs) != 1 or any(not isinstance(i, CSI) or (str(i.operator) not in _MASK_OPS and str(i.operator) != "sh")
+                            for i in ops):
+        return None
+    nm = str(shs[0].operands[0])
+    res = G.get("/Resources")
+    d = res.get("/Shading") if isinstance(res, pikepdf.Dictionary) else None
+    sh = d.get(nm) if isinstance(d, pikepdf.Dictionary) else None
+    if sh is None:
+        return None
+    try:
+        if int(sh.get("/ShadingType", 0)) not in (2, 3):
+            return None
+    except Exception:
+        return None
+    return G, nm, sh
+
+
+def opacity_mask(page, st):
+    """Deckkraftverlauf, der für ein Objekt mit Zustand st gilt: dict(gs=Name, egs, sm, G, sh_name, sh, stops=[(Position,
+    Deckkraft 0–1)]) bzw. None (keine bzw. keine bearbeitbare Maske)."""
+    egs_d = _res_dict(page, "/ExtGState")
+    if egs_d is None:
+        return None
+    for ins in reversed(st.gsops):
+        nm = str(ins.operands[0]) if ins.operands else ""
+        e = egs_d.get(nm)
+        if not isinstance(e, pikepdf.Dictionary) or "/SMask" not in e:
+            continue
+        sm = e.get("/SMask")
+        ms = _mask_shading(sm)
+        if ms is None:
+            return None
+        G, shn, sh = ms
+        try:
+            stops = read(sh)["stops"]
+        except GradError:
+            return None
+        vals = []
+        for pos, spec in stops:
+            if spec[0] != "gray":
+                return None
+            vals.append((pos, float(spec[1][0])))
+        return {"gs": nm, "egs": e, "sm": sm, "G": G, "sh_name": shn, "sh": sh, "stops": vals, "ins": ins}
+    return None
+
+
+def _mask_targets(page, idxs):
+    objs = []
+    for i in sorted({objsel.base_index(i) for i in idxs}):
+        o = page.obj(i)
+        if o.kind in V.MOVABLE and o.span is not None and not o.span[2]:
+            objs.append(o)
+    if not objs:
+        raise V.Refused("keine Objekte markiert")
+    scan = V.Scan(page.instrs, [o.span[0] for o in objs])
+    out = []
+    for o in objs:
+        m = opacity_mask(page, scan.states[o.span[0]])
+        if m is not None:
+            out.append((o, scan.states[o.span[0]], m))
+    if not out:
+        raise V.Refused("kein Deckkraftverlauf markiert")
+    return out
+
+
+def opacity_masks(page, idxs):
+    """Objektnummern unter idxs mit bearbeitbarem Deckkraftverlauf → Verlaufswerte (Position, Deckkraft)."""
+    try:
+        return {o.idx: m["stops"] for o, _st, m in _mask_targets(page, idxs)}
+    except V.Refused:
+        return {}
+
+
+def _copy_dict(d):
+    return pikepdf.Dictionary({k: d[k] for k in d.keys()})
+
+
+def _rewrite_mask(page, targets, new_egs_of):
+    """Objekte neu schreiben, der Grafikzustand mit der Maske wird je Objekt durch new_egs_of(m) ersetzt (neuer Name;
+    andere Objekte mit demselben Grafikzustand bleiben unverändert)."""
+    egs_d = _ensure(page, "/ExtGState")
+    removes, inserts, done = set(), {}, []
+    made = {}
+    for o, st, m in targets:
+        key = id(m["egs"])
+        if key not in made:
+            nd = new_egs_of(m)
+            nm = _free_name(egs_d, "PVmk")
+            egs_d[nm] = page.one.make_indirect(nd)
+            made[key] = nm
+        nm = made[key]
+        st2 = st.copy()
+        st2.replay = [CSI([pikepdf.Name(nm)], OP("gs")) if x is m["ins"] else x for x in st.replay]
+        removes.update(range(o.span[0], o.span[1] + 1))
+        inserts.setdefault(o.span[0], []).append((("m", o.idx), V.block(page, o, st2, st)))
+        done.append(o)
+    page.res = corel._page_resources(page.page.obj)
+    markers = {("m", o.idx): o.idx for o in done}
+    out, seq = V.assemble(page, removes, inserts, markers)
+    perm, _new = V._perm(page, out, seq)
+    page.write(out)
+    return {"delete": [], "partial": [], "perm": perm, "hidden": 0, "front": 0}, len(done)
+
+
+def set_opacity_mask(page, idxs, start, end):
+    """348: Deckkraft am Anfang/Ende (0–1) des Deckkraftverlaufs setzen; Zwischenstufen werden linear mitgeführt
+    (Form des Verlaufs bleibt). Rückgabe (Plan, Anzahl)."""
+    targets = _mask_targets(page, idxs)
+    pdf = page.one
+
+    def new_egs(m):
+        st = m["stops"]
+        a0, a1 = st[0][1], st[-1][1]
+        new = []
+        for pos, v in st:
+            t = (v - a0) / (a1 - a0) if abs(a1 - a0) > 1e-9 else (pos - st[0][0]) / max(1e-9, st[-1][0] - st[0][0])
+            new.append((pos, ("gray", (round(min(max(start + (end - start) * t, 0.0), 1.0), 4),))))
+        nsh = build_shading(pdf, m["sh"], new)
+        G = m["G"]
+        nG = pikepdf.Stream(pdf, G.read_bytes())
+        for k in G.keys():
+            if k not in ("/Length", "/Filter", "/DecodeParms", "/Resources"):
+                nG[k] = G[k]
+        res = _copy_dict(G.get("/Resources", pikepdf.Dictionary()))
+        shd = _copy_dict(res.get("/Shading", pikepdf.Dictionary()))
+        shd[m["sh_name"]] = nsh
+        res["/Shading"] = shd
+        nG["/Resources"] = res
+        sm = _copy_dict(m["sm"])
+        sm["/G"] = nG
+        e = _copy_dict(m["egs"])
+        e["/SMask"] = sm
+        return e
+    return _rewrite_mask(page, targets, new_egs)
+
+
+def remove_opacity_mask(page, idxs):
+    """348: Deckkraftverlauf entfernen – das Objekt wird wieder voll deckend (übrige Werte des Grafikzustands bleiben)."""
+    targets = _mask_targets(page, idxs)
+
+    def new_egs(m):
+        e = _copy_dict(m["egs"])
+        e["/SMask"] = pikepdf.Name("/None")
+        return e
+    return _rewrite_mask(page, targets, new_egs)

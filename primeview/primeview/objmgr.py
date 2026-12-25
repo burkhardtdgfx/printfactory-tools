@@ -97,7 +97,7 @@ class ObjectManager(QWidget):
             new = self._obj_item(po, po.objs[i], mapper, media, locked, assigned)
             row = rows[i]
             for c in range(3):
-                row.setText(c, new.text(c))
+                row.setText(c, (getattr(self, "_box_prefix", {}).get(i, "") if c == 0 else "") + new.text(c))
                 row.setToolTip(c, new.toolTip(c))
                 row.setForeground(c, new.foreground(c))
             row.setIcon(0, new.icon(0))
@@ -538,13 +538,19 @@ class ObjectManager(QWidget):
                 d = x.data(0, ROLE) or ()
                 if d and d[0] == "obj":
                     return d[1]
-                if d and d[0] in ("word", "text", "group") and d[-1]:
+                if d and d[0] in ("word", "text", "group", "box") and d[-1]:
                     return min(d[-1])
                 return 0
             for node in list(bnode.values()) + list(wnode.values()):   # im Text: Lesereihenfolge
                 kids = [node.takeChild(0) for _ in range(node.childCount())]
                 node.addChildren(sorted(kids, key=_first))
             self.tree.addTopLevelItems(top)
+            self._box_prefix = {}
+            try:                                            # 210 Stufe 2 (6): Behälter als Knoten
+                for bx in self.win._box_tree_of(it):
+                    self._nest_box(bx)
+            except Exception:
+                pass
             # zugewiesene Schneidekonturen/Weiß/Lack als Unterpunkt des obersten Objekts der Zuweisung (209)
             from . import objsel
             unit_of = {}
@@ -596,6 +602,55 @@ class ObjectManager(QWidget):
                               + " · oben = vorne")
         finally:
             self._guard = False
+
+    def _detach(self, row):
+        p = row.parent()
+        if p is not None:
+            p.removeChild(row)
+        else:
+            k = self.tree.indexOfTopLevelItem(row)
+            if k >= 0:
+                self.tree.takeTopLevelItem(k)
+        return row
+
+    def _nest_box(self, bx):
+        """Behälter (210): Inhalt und Kontur-Kopie unter die Behälterform; ohne sichtbare Form (215, übernommene
+        Bildrahmen) ein eigener Knoten „Behälter“."""
+        rows = self._rows
+        conts = [i for i in sorted(bx["contents"], reverse=True) if i in rows]
+        strokes = [i for i in sorted(bx["strokes"], reverse=True) if i in rows]
+        if not conts:
+            return
+        host = rows.get(bx.get("container"))
+        if host is None:
+            first = rows[conts[0]]
+            host = QTreeWidgetItem([f"Behälter ohne sichtbare Form ({len(conts)} Inhalt)", "", ""])
+            host.setData(0, ROLE, ("box", None, frozenset(bx["contents"])))
+            host.setToolTip(0, "Behälter (Beschneidung ohne eigene Form, z. B. übernommener Bildrahmen) – Klick "
+                               "markiert den Inhalt, Doppelklick auf der Seite bearbeitet ihn")
+            p = first.parent()
+            if p is not None:
+                p.insertChild(p.indexOfChild(first), host)
+            else:
+                self.tree.insertTopLevelItem(self.tree.indexOfTopLevelItem(first), host)
+        else:
+            self._box_prefix[bx["container"]] = "Behälter: "
+            host.setText(0, "Behälter: " + host.text(0))
+            gp = host.parent()
+            d = gp.data(0, ROLE) if gp is not None else None
+            parts = set(bx["contents"]) | set(bx["strokes"]) | {bx["container"]}
+            if d and d[0] == "group" and set(d[2]) == parts:
+                gp.setText(0, "Behälter-Gruppe")
+        for i in strokes:
+            r = self._detach(rows[i])
+            self._box_prefix[i] = "Kontur des Behälters: "
+            r.setText(0, "Kontur des Behälters: " + r.text(0))
+            host.addChild(r)
+        for i in conts:
+            r = self._detach(rows[i])
+            self._box_prefix[i] = "Inhalt: "
+            r.setText(0, "Inhalt: " + r.text(0))
+            host.addChild(r)
 
     def _span_text_rows(self):
         """246: Zeilen nur mit Beschreibungstext (Größe und Farbe leer) über die ganze Breite."""
@@ -653,7 +708,7 @@ class ObjectManager(QWidget):
                 continue
             if d[0] == "obj":
                 objs.add(d[1])
-            elif d[0] in ("group", "word", "text"):
+            elif d[0] in ("group", "word", "text", "box"):
                 objs |= set(d[2])
             elif d[0] == "assign":
                 objs |= set(d[1])

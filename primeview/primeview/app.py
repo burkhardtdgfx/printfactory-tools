@@ -374,6 +374,8 @@ class MainWindow(QMainWindow):
             c.nodes_finished.connect(lambda ok, cv=c: self._on_nodes_finished(cv, ok))
             c.text_selected.connect(lambda cv=c: self._on_text_selected(cv))
             c.node_edit_requested.connect(lambda cv=c: self._edit_nodes_here(cv))
+            c.box_hit = (lambda it, b, cv=c: self._box_hit(cv, it, b))           # 210 Stufe 2
+            c.box_edit_requested.connect(lambda uid, b, cv=c: self._box_edit_start(cv, uid, b))
             c.xform_done.connect(lambda d, cv=c: self._on_xform_done(cv, d))
             c.obj_nudge.connect(lambda dx, dy, cv=c: self._on_obj_nudge(cv, dx, dy))
             c.draw_done.connect(lambda d, cv=c: self._on_draw_done(cv, d))
@@ -5159,6 +5161,11 @@ class MainWindow(QMainWindow):
                                         else "Inline-Bilder lassen sich nicht bearbeiten.")
                 return
             rec0 = self.doc.img_adjust.get((ref.src, ref.index, usable[0]["idx"]))
+            # 347: Ansichten aufrecht wie auf der Seite (Platzierung und Seitendrehung); gerechnet und gespeichert
+            # wird weiter in der Lage des Bildes, Striche werden beim Öffnen/Übernehmen umgerechnet
+            prot = (self.doc.sources[ref.src].rotations[ref.index] + ref.rot) % 360
+            for e in usable:
+                e["ori"] = imgedit.orient_of(e["ctm"], prot)
 
             def prep(e):
                 if "small" not in e:
@@ -5168,14 +5175,18 @@ class MainWindow(QMainWindow):
                     inf = imgedit.info_of(src)
                     arr = upscale.read_pixels(src, inf)
                     v = e.get("vis")
+                    ori = e.get("ori")
+                    e["udims"] = imgedit.orient_dims(inf.w, inf.h, ori)
                     if v:                       # beschnittenes Bild: nur den sichtbaren Ausschnitt zeigen (130c)
                         import math as _m
                         H_, W_ = arr.shape[:2]
                         bx = (max(0, int(_m.floor(v[0] * W_))), max(0, int(_m.floor(v[1] * H_))),
                               min(W_, int(_m.ceil(v[2] * W_))), min(H_, int(_m.ceil(v[3] * H_))))
                         if bx[2] - bx[0] >= 2 and bx[3] - bx[1] >= 2:
-                            e["vbox"] = bx
+                            e["vbox_s"] = bx
+                            e["vbox"] = imgedit.orient_box(bx, inf.w, inf.h, ori)
                             arr = arr[bx[1]:bx[3], bx[0]:bx[2]]
+                    arr = imgedit.orient(arr, ori)
                     e["small"] = imgedit.small(arr, 420)
                     e["mid"] = imgedit.small(arr, 1260)       # Lupe (132)
                     e["sinfo"] = inf
@@ -5187,7 +5198,7 @@ class MainWindow(QMainWindow):
                     org = imgedit.origin_of(src)
                     e["origin"] = org if (org and cache.image(org) is not None) else None
                     e["src"] = src
-                    e["rec"] = rec
+                    e["rec"] = ((imgedit.orient_vals(rec[0], ori),) + tuple(rec[1:])) if rec else rec
                     # 266: aktuelle Freistellung (SMask des Bildes auf der Seite) für die Vorschau
                     try:
                         al = imgedit.alpha_of(e["x"])
@@ -5198,9 +5209,10 @@ class MainWindow(QMainWindow):
                             from PIL import Image as _I
                             al = __import__("numpy").asarray(_I.fromarray(al).resize((inf.w, inf.h), _I.BILINEAR),
                                                              dtype="float32")
-                        bx = e.get("vbox")
+                        bx = e.get("vbox_s")
                         if bx:
                             al = al[bx[1]:bx[3], bx[0]:bx[2]]
+                        al = imgedit.orient(al, ori)
                     e["alpha"] = al
                     if al is not None:
                         e["before"] = _with_alpha(e["before"], al)
@@ -5210,16 +5222,18 @@ class MainWindow(QMainWindow):
                 """Bild in voller Auflösung (für die Körnung in Druckgröße), einmal je Bild."""
                 e = prep(e)
                 if "full" not in e:
-                    e["full"] = upscale.read_pixels(e["src"], e["sinfo"])
+                    e["full"] = imgedit.orient(upscale.read_pixels(e["src"], e["sinfo"]), e.get("ori"))
                     e["oy"] = imgedit.origin_light((1, 1, 1, 100, True, 1, (), e["origin"]), cache, prof_path) \
                         if e["origin"] else None
+                    if e["oy"] is not None and hasattr(e["oy"], "shape"):
+                        e["oy"] = imgedit.orient(e["oy"], e.get("ori"))
                 return e
 
             def view_of(e):
                 """Lage der Vorschau im ganzen Bild für die Retusche (137): (W, H, vx, vy, vw, vh)."""
-                inf = e["sinfo"]
-                b = e.get("vbox") or (0, 0, inf.w, inf.h)
-                return (inf.w, inf.h, b[0], b[1], b[2] - b[0], b[3] - b[1])
+                W_, H_ = e["udims"]
+                b = e.get("vbox") or (0, 0, W_, H_)
+                return (W_, H_, b[0], b[1], b[2] - b[0], b[3] - b[1])
 
             def preview(e, vals):
                 e = prep(e)
@@ -5255,19 +5269,20 @@ class MainWindow(QMainWindow):
                     if e.get("rfull", (None,))[0] != rt:
                         e["rfull"] = (rt, imgedit.apply_retouch(e["full"], rt))
                     ra = e["rfull"][1][y0:y0 + h, x0:x0 + w]
+                UW, UH = e["udims"]
                 out, _n = imgedit.adjust_array(ra, inf, vals, e["inv"], e["prof"], origin_y=e["oy"],
-                                               region=(inf.w, inf.h, x0, y0), grain=grain, retouch=False)
+                                               region=(UW, UH, x0, y0), grain=grain, retouch=False)
                 al = None
                 if e.get("alpha") is not None:         # 266: Freistellung auch in der Druckgrößen-Ansicht
                     if "alpha_full" not in e:
                         try:
-                            e["alpha_full"] = imgedit.alpha_of(e["x"])
+                            e["alpha_full"] = imgedit.orient(imgedit.alpha_of(e["x"]), e.get("ori"))
                         except Exception:
                             e["alpha_full"] = None
                     af = e["alpha_full"]
-                    if af is not None and af.shape[:2] == (inf.h, inf.w):
+                    if af is not None and af.shape[:2] == (UH, UW):
                         al = af[y0:y0 + h, x0:x0 + w]
-                al2 = imgedit.erased_alpha(al, rt, out.shape, (inf.w, inf.h, x0, y0, w, h)) if rt else al
+                al2 = imgedit.erased_alpha(al, rt, out.shape, (UW, UH, x0, y0, w, h)) if rt else al
                 return (_with_alpha(imgedit.to_rgb8(a, inf, e["inv"], e["prof"]), al),
                         _with_alpha(imgedit.to_rgb8(out, inf, e["inv"], e["prof"]), al2))
 
@@ -5290,12 +5305,13 @@ class MainWindow(QMainWindow):
                     else:
                         e[key] = np.ones(e["small"].shape[:2], np.float32)
                 return e[key]
-            dlg = AdjustDialog(usable, rec0[0] if rec0 else (0, 0, 0), preview,
+            dlg = AdjustDialog(usable, imgedit.orient_vals(rec0[0], usable[0]["ori"]) if rec0 else (0, 0, 0), preview,
                                has_cmyk=any(e["info"].family == "cmyk" for e in usable),
                                profile_text=(prof_desc or "") if prof_path else "kein CMYK-Profil gefunden – Näherung",
                                parent=self, prep=prep, crop=crop, mask=mask, settings=self.settings, hi=hi)
             ok = dlg.exec() == QDialog.Accepted
-            per = {e["idx"]: dlg.values_for(k) for k, e in enumerate(usable)}
+            per = {e["idx"]: imgedit.orient_vals(dlg.values_for(k), e["ori"], inverse=True)
+                   for k, e in enumerate(usable)}
             vals = per[usable[0]["idx"]]
             idx = [e["idx"] for e in usable]
             dlg.store(self.settings)
@@ -5808,10 +5824,23 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         self._shape_menus(m, cv, it, po, idxs)
         from . import gradient as _gr
-        if any(_gr.is_gradient(po, po.objs[b]) for b in base):       # 297
+        is_gr = any(_gr.is_gradient(po, po.objs[b]) for b in base)
+        masks = self._opacity_masks(it, base)                          # 348
+        if is_gr or masks:                                             # 297
             gm = m.addMenu("Verlauf")
-            gm.addAction("Verlaufsfarben bearbeiten …", lambda: self._grad_edit(cv))
-            gm.addAction("In Vollfläche umwandeln …", lambda: self._grad_solid(cv))
+            gm.setToolTipsVisible(True)
+            if is_gr:
+                gm.addAction("Verlaufsfarben bearbeiten …", lambda: self._grad_edit(cv))
+                gm.addAction("In Vollfläche umwandeln …", lambda: self._grad_solid(cv))
+            if masks:
+                if is_gr:
+                    gm.addSeparator()
+                a = gm.addAction("Deckkraftverlauf bearbeiten …", lambda: self._mask_edit(cv))
+                a.setToolTip("Das Objekt wird über eine weiche Maske (Grauverlauf) nach und nach durchsichtig – z. B. "
+                             "InDesign-Verlaufsweiche oder Illustrator-Deckkraftmaske. Deckkraft am Anfang und Ende "
+                             "einstellen; die Farbe des Objekts bleibt")
+                a = gm.addAction("Deckkraftverlauf entfernen", lambda: self._mask_remove(cv))
+                a.setToolTip("Maske entfernen – das Objekt wird wieder voll deckend")
         if "image" in kinds:
             im = m.addMenu("Bild")
             im.setToolTipsVisible(True)
@@ -6674,6 +6703,100 @@ class MainWindow(QMainWindow):
         _s, one, _n = objsel.prepared_page(path, it.ref.index)
         return V.Page(one, objsel.raw_cached(path, it.ref.index))
 
+    def _opacity_masks(self, it, base):
+        """348: markierte Objekte mit bearbeitbarem Deckkraftverlauf → {Nummer: [(Position, Deckkraft)]}."""
+        import pikepdf
+        from . import gradient as G, objsel
+        try:
+            path = self.doc.sources[it.ref.src].path
+            _s, one, _n = objsel.prepared_page(path, it.ref.index)
+            try:
+                res = one.pages[0].obj.get("/Resources")
+                egs = res.get("/ExtGState") if isinstance(res, pikepdf.Dictionary) else None
+                if not isinstance(egs, pikepdf.Dictionary) or not any(
+                        isinstance(e, pikepdf.Dictionary) and isinstance(e.get("/SMask"), pikepdf.Dictionary)
+                        for e in egs.values()):
+                    return {}
+                from . import vecedit as V
+                pg = V.Page(one, objsel.raw_cached(path, it.ref.index))
+                return G.opacity_masks(pg, [b for b in base if 0 <= b < len(pg.objs)])
+            finally:
+                self._close_quiet((one, _s))
+        except Exception:
+            return {}
+
+    def _mask_edit(self, cv):
+        """348: Deckkraft am Anfang/Ende eines Deckkraftverlaufs (weiche Maske mit Grauverlauf) einstellen."""
+        from PySide6.QtWidgets import QDialogButtonBox, QFormLayout, QPushButton, QSpinBox
+        from . import gradient as G, objsel
+        sel = cv.obj_selection()
+        if sel is None or not self.doc or self._locked_refuse(cv):
+            return
+        it, po, idxs = sel
+        base = sorted({objsel.base_index(i) for i in idxs})
+        masks = self._opacity_masks(it, base)
+        if not masks:
+            self.statusBar().showMessage("Deckkraftverlauf: kein bearbeitbarer Deckkraftverlauf markiert", 8000)
+            return
+        stops = masks[min(masks)]
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Deckkraftverlauf bearbeiten")
+        form = QFormLayout(dlg)
+        info = QLabel(f"{len(masks)} Objekt(e) mit Deckkraftverlauf"
+                      + (f" ({len(stops)} Stufen – Zwischenstufen werden anteilig mitgeführt)" if len(stops) > 2 else "")
+                      + ". 100 % = voll deckend, 0 % = durchsichtig. Die Farbe des Objekts bleibt.")
+        info.setWordWrap(True)
+        form.addRow(info)
+        sp0, sp1 = QSpinBox(), QSpinBox()
+        for sp, v in ((sp0, stops[0][1]), (sp1, stops[-1][1])):
+            sp.setRange(0, 100)
+            sp.setSuffix(" %")
+            sp.setValue(int(round(v * 100)))
+        form.addRow("Deckkraft am Anfang:", sp0)
+        form.addRow("Deckkraft am Ende:", sp1)
+        b_swap = QPushButton("Richtung umkehren")
+        b_swap.clicked.connect(lambda: (lambda a, b: (sp0.setValue(b), sp1.setValue(a)))(sp0.value(), sp1.value()))
+        form.addRow("", b_swap)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        form.addRow(bb)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        a, b = sp0.value() / 100.0, sp1.value() / 100.0
+        res = self._vec_run(cv, it, lambda pg: G.set_opacity_mask(pg, list(masks), a, b),
+                            "Deckkraftverlauf wird geändert …")
+        if not res:
+            return
+        nref, rest, pl = res
+        self._reselect_remap(cv, nref, base, pl)
+        self.statusBar().showMessage(f"Deckkraftverlauf: {sp0.value()} % → {sp1.value()} % ({rest[0]} Objekt(e)) – "
+                                     "Strg+Z", 8000)
+
+    def _mask_remove(self, cv):
+        from . import gradient as G, objsel
+        sel = cv.obj_selection()
+        if sel is None or not self.doc or self._locked_refuse(cv):
+            return
+        it, po, idxs = sel
+        base = sorted({objsel.base_index(i) for i in idxs})
+        masks = self._opacity_masks(it, base)
+        if not masks:
+            self.statusBar().showMessage("Deckkraftverlauf: kein bearbeitbarer Deckkraftverlauf markiert", 8000)
+            return
+        res = self._vec_run(cv, it, lambda pg: G.remove_opacity_mask(pg, list(masks)),
+                            "Deckkraftverlauf wird entfernt …")
+        if not res:
+            return
+        nref, rest, pl = res
+        self._reselect_remap(cv, nref, base, pl)
+        self.statusBar().showMessage(f"Deckkraftverlauf entfernt ({rest[0]} Objekt(e) wieder voll deckend) – Strg+Z",
+                                     8000)
+
+    def _reselect_remap(self, cv, nref, base, pl):
+        from . import fitpage
+        self._reselect(cv, nref, {j for j in (fitpage.remap_index(i, pl) for i in base) if isinstance(j, int)})
+
     def _grad_solid(self, cv):
         """297: markierte Verläufe in Vollflächen einer wählbaren Farbe umwandeln."""
         from . import gradient as G
@@ -7191,15 +7314,28 @@ class MainWindow(QMainWindow):
                      "beschnitten, die Form bleibt als Hintergrund, ihre Kontur liegt obenauf; alles wird gruppiert"
                      + ("" if cont is not None else f"\n– {why}"))
         boxed = self._boxed(it, base)
+        frames = [] if boxed else self._frames(it, base)           # 210 Stufe 2: fremde Bildrahmen
+        part = bool(boxed) or bool(frames) or self._box_member(it, base)
+        a = bm.addAction("Inhalt bearbeiten\tDoppelklick", lambda: self._box_edit_start(cv))
+        a.setEnabled(part)
+        a.setToolTip("Inhalt im Behälter verschieben, skalieren, drehen – der Rahmen bleibt stehen, die übrige Seite "
+                     "wird abgeblendet; Esc beendet. Geht auch mit Bildrahmen aus Canva, InDesign oder Illustrator "
+                     "(ein Bild mit einer Beschneidung – wird dabei als Behälter übernommen)")
+        if frames:
+            a = bm.addAction(f"Bildrahmen als Behälter übernehmen ({len(frames)})", lambda: self._box_adopt(cv))
+            a.setToolTip("Bilder, die in der Datei mit einem Beschneidungspfad (Bildrahmen, Maske) liegen, in Behälter "
+                         "von PrimeView umwandeln – sieht gleich aus, lässt sich danach wie ein eigener Behälter "
+                         "bearbeiten, einpassen, entnehmen und zuschneiden")
+        ok = bool(boxed) or bool(frames)
         fm = bm.addMenu("Inhalt einpassen")
         for how, text in self.BOX_FIT_TEXT[1:]:
-            fm.addAction(text, lambda h=how: self._box_refit(cv, h)).setEnabled(bool(boxed))
-        fm.setEnabled(bool(boxed))
+            fm.addAction(text, lambda h=how: self._box_refit(cv, h)).setEnabled(ok)
+        fm.setEnabled(ok)
         a = bm.addAction("Inhalt entnehmen", lambda: self._box_out(cv))
-        a.setEnabled(bool(boxed))
+        a.setEnabled(ok)
         a.setToolTip("Inhalt wieder ohne Beschneidung auf die Seite legen (Kontur-Kopie entfällt, Gruppe wird gelöst)")
         a = bm.addAction("Bild auf Behälter zuschneiden", lambda: self._box_crop(cv))      # 231
-        a.setEnabled(bool(boxed))
+        a.setEnabled(ok)
         a.setToolTip("Bilder im Behälter auf das Rechteck um den Behälter zuschneiden: Pixel außerhalb werden aus der "
                      "Datei entfernt (Datei kleiner), Lage und Beschneidung bleiben; innerhalb des Rechtecks bleibt das "
                      "Bild vollständig (weiter von der Behälterform ausgeblendet)")
@@ -7244,6 +7380,207 @@ class MainWindow(QMainWindow):
         except Exception:
             return []
 
+    def _box_squash(self, n0):
+        """Übernahme eines Bildrahmens und die folgende Behälter-Aktion = ein Rückgängig-Schritt."""
+        try:
+            if self.doc and len(self.doc._undo) > n0 + 1:
+                self.doc.squash_undo(n0)
+        except Exception:
+            pass
+
+    def _frames(self, it, base):
+        """210 Stufe 2: markierte Bilder in einem einfachen fremden Bildrahmen (Nummern)."""
+        from . import vecedit as V
+        try:
+            pg, keep = self._box_page(it)
+            try:
+                return V.clip_frames(pg, [b for b in base if 0 <= b < len(pg.objs)])
+            finally:
+                self._close_quiet(keep)
+        except Exception:
+            return []
+
+    def _box_struct(self, it, pg):
+        """Behälter der Seite: [{"contents", "strokes", "container"}] – Behälterform wie bei „Inhalt einpassen“: das
+        oberste Vektorobjekt der Behältergruppe unter dem ersten Inhalt (ohne Gruppe bzw. 215: keine)."""
+        from . import groups, vecedit as V
+        tree = V.box_tree(pg)
+        og = self.doc.groups_of(it.ref.src, it.ref.index)[0] if self.doc else ()
+        for b in tree:
+            b["container"] = None
+            if not og:
+                continue
+            gid = groups.direct_of(og, b["contents"][0])
+            if gid is None:
+                continue
+            first = min(b["contents"])
+            cand = [x for x in groups.leaves(og, gid) if isinstance(x, int) and 0 <= x < first
+                    and x not in b["strokes"] and pg.objs[x].kind in V.SHAPEABLE]
+            if cand:
+                b["container"] = max(cand)
+        return tree
+
+    def _box_tree_of(self, it):
+        """210 Stufe 2 (6): Behälter der Seite für den Objektmanager (zwischengespeichert; ohne /PVbox in der Seite
+        wird der Inhalt gar nicht erst gelesen)."""
+        import pikepdf
+        from . import objsel, vecedit as V
+        if not self.doc:
+            return []
+        try:
+            og = repr(self.doc.groups_of(it.ref.src, it.ref.index)[0])
+        except Exception:
+            og = ""
+        key = (it.ref.uid, it.ref.src, it.ref.index, getattr(self.doc, "gen", None), og)
+        c = getattr(self, "_box_tree_cache", None)
+        if c is not None and c[0] == key:
+            return c[1]
+        tree = []
+        try:
+            path = self.doc.sources[it.ref.src].path
+            src, one, _n = objsel.prepared_page(path, it.ref.index)
+            try:
+                res = one.pages[0].obj.get("/Resources")
+                egs = res.get("/ExtGState") if isinstance(res, pikepdf.Dictionary) else None
+                if isinstance(egs, pikepdf.Dictionary) and V.BOX_GS in egs:
+                    pg = V.Page(one, objsel.raw_cached(path, it.ref.index))
+                    tree = self._box_struct(it, pg)
+            finally:
+                self._close_quiet((one, src))
+        except Exception:
+            tree = []
+        self._box_tree_cache = (key, tree)
+        return tree
+
+    def _box_member(self, it, base):
+        """Gehört eines der Objekte zu einem Behälter (Inhalt, Behälterform, Kontur-Kopie)?"""
+        bs = set(base)
+        return any(bs & (set(b["contents"]) | set(b["strokes"]) | {b["container"]}) for b in self._box_tree_of(it))
+
+    def _box_hit(self, cv, it, b):
+        """Doppelklick (210 Stufe 2): Objekt b gehört zu einem Behälter oder ist ein Bild in einem fremden Bildrahmen."""
+        if not self.doc or getattr(self.doc, "viewer", False):
+            return False
+        return self._box_member(it, [b]) or bool(self._frames(it, [b]))
+
+    def _box_adopt(self, cv=None, quiet=False):
+        """Markierte Bilder in einfachen fremden Bildrahmen als Behälter übernehmen; True, wenn übernommen."""
+        cv = cv or self.active
+        if cv is None or self._locked_refuse(cv):
+            return False
+        sel = cv.obj_selection()
+        if sel is None or not self.doc:
+            return False
+        from . import fitpage, objsel, vecedit as V
+        it, po, idxs = sel
+        base = sorted({objsel.base_index(i) for i in idxs})
+        frames = self._frames(it, base)
+        if not frames:
+            self.statusBar().showMessage("Bildrahmen übernehmen: kein Bild in einem einfachen Bildrahmen markiert "
+                                         "(ein Bild mit genau einer Beschneidung, die nur dieses Bild betrifft)", 8000)
+            return False
+        r = self._vec_run(cv, it, lambda pg: V.adopt_clip(pg, frames), "Bildrahmen wird als Behälter übernommen …")
+        if not r:
+            return False
+        nref, rest, pl = r
+        keep = {j for j in (fitpage.remap_index(i, pl) for i in base) if isinstance(j, int)} | set(rest[0])
+        self._reselect(cv, nref, keep)
+        if not quiet:
+            self.statusBar().showMessage(f"{len(rest[0])} Bildrahmen als Behälter übernommen – Doppelklick bearbeitet "
+                                         "den Inhalt, Strg+Z nimmt es zurück", 10000)
+        return True
+
+    def _box_edit_start(self, cv=None, uid=None, b=None):
+        """210 Stufe 2 (3): Inhalt im Behälter bearbeiten – nur die Inhalte sind wählbar, die Seite außerhalb des
+        Rahmens wird abgeblendet; Verschieben/Skalieren/Drehen verändert nur den Inhalt. Esc beendet."""
+        cv = cv or self.active
+        if cv is None or not self.doc or self._locked_refuse(cv):
+            return
+        from . import objsel
+        if uid is not None:
+            it0 = cv._item_by_uid(uid)
+            if it0 is None:
+                return
+            if not self._obj_tool():
+                self.a_select.setChecked(True)
+            cv.set_obj_selection(it0, {b})
+        sel = cv.obj_selection()
+        if sel is None:
+            return
+        it, po, idxs = sel
+        base = set(objsel.base_index(i) for i in idxs)
+        n0 = len(self.doc._undo)
+        try:
+            pg, keep = self._box_page(it)
+            try:
+                box = next((bx for bx in self._box_struct(it, pg)
+                            if base & (set(bx["contents"]) | set(bx["strokes"]) | {bx["container"]})), None)
+            finally:
+                self._close_quiet(keep)
+        except Exception:
+            box = None
+        frames = self._frames(it, sorted(base)) if box is None else []
+        if box is None and frames:
+            cv.set_obj_selection(it, {min(frames)})
+            if not self._box_adopt(cv, quiet=True):
+                return
+            sel = cv.obj_selection()
+            if sel is None:
+                return
+            it, po, idxs = sel
+            base = set(objsel.base_index(i) for i in idxs)
+            pg, keep = self._box_page(it)
+            try:
+                box = next((bx for bx in self._box_struct(it, pg) if base & set(bx["contents"])), None)
+            finally:
+                self._close_quiet(keep)
+        if box is None:
+            self.statusBar().showMessage("Inhalt bearbeiten: kein Behälter bzw. einfacher Bildrahmen markiert", 8000)
+            return
+        self._box_edit_show(cv, it, box["contents"])
+        self.statusBar().showMessage(
+            "Inhalt bearbeiten: Inhalt verschieben, skalieren, drehen – der Rahmen bleibt stehen"
+            + (" (Bildrahmen als Behälter übernommen)" if len(self.doc._undo) > n0 else "")
+            + " · Esc oder Klick daneben beendet", 15000)
+
+    def _box_edit_show(self, cv, it, members, select=None):
+        from . import vecedit as V
+        members = sorted(members)
+        _po, mapper = cv.obj_context(it)
+        hole, frames = [], []
+        pg, keep = self._box_page(it)
+        try:
+            for i in members:
+                inf = V.box_info(pg, i) if 0 <= i < len(pg.objs) else None
+                if inf is not None and not hole:
+                    hole = inf[0]
+                frames.append(inf[1] if inf is not None and inf[1] else [])
+        finally:
+            self._close_quiet(keep)
+
+        def md(pts):
+            return [tuple(mapper(p)) for p in pts]
+        cv.set_box_edit(it, members, [md(p) for p in hole], [md(f) for f in frames])
+        cv.set_obj_selection(it, set(select if select is not None else members))
+        self._update_actions()
+
+    def _box_edit_finish(self, cv):
+        """Esc: Inhalt bearbeiten beenden, die ganze Behältergruppe markieren."""
+        be = cv._box_edit
+        if be is None:
+            return
+        members, uid = set(be["members"]), be["uid"]
+        cv.end_box_edit()
+        it = cv._item_by_uid(uid)
+        if it is not None and members:
+            try:
+                po, _m = cv.obj_context(it)
+                cv.set_obj_selection(it, cv.expand_obj_groups(it, po, members))
+            except Exception:
+                pass
+        self.statusBar().showMessage("Inhalt bearbeiten beendet", 4000)
+        self._update_actions()
+
     def _box_put(self, cv=None):
         cv = cv or self.active
         if cv is None or self._locked_refuse(cv):
@@ -7287,6 +7624,14 @@ class MainWindow(QMainWindow):
         it, po, idxs = sel
         base = sorted({objsel.base_index(i) for i in idxs})
         boxed = self._boxed(it, base)
+        if not boxed and self._frames(it, base):           # 210 Stufe 2: fremden Bildrahmen erst übernehmen
+            if self._box_adopt(cv, quiet=True):
+                sel = cv.obj_selection()
+                if sel is None:
+                    return None
+                it, po, idxs = sel
+                base = sorted({objsel.base_index(i) for i in idxs})
+                boxed = self._boxed(it, base)
         if not boxed:
             self.statusBar().showMessage("Behälter: kein Inhalt eines Behälters markiert", 8000)
             return None
@@ -7296,6 +7641,13 @@ class MainWindow(QMainWindow):
         return it, sorted(mem), gid
 
     def _box_crop(self, cv=None):
+        n0 = len(self.doc._undo) if self.doc else 0
+        try:
+            return self._box_crop_core(cv)
+        finally:
+            self._box_squash(n0)
+
+    def _box_crop_core(self, cv=None):
         """231: Bilder eines Behälters auf das Rechteck um den Behälter zuschneiden (= 210 (7) „Pixel außerhalb
         verwerfen“) – neues, kleineres Bild an derselben Stelle, Beschneidung bleibt, ohne Transparenz."""
         cv = cv or self.active
@@ -7372,6 +7724,13 @@ class MainWindow(QMainWindow):
                                      + (f" · {self._skip_text(skipped)}" if skipped else "") + " – Strg+Z", 10000)
 
     def _box_out(self, cv=None):
+        n0 = len(self.doc._undo) if self.doc else 0
+        try:
+            return self._box_out_core(cv)
+        finally:
+            self._box_squash(n0)
+
+    def _box_out_core(self, cv=None):
         cv = cv or self.active
         if cv is None or self._locked_refuse(cv):
             return
@@ -7396,6 +7755,13 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Inhalt entnommen ({len(new)} Objekt(e)) – Strg+Z nimmt es zurück", 8000)
 
     def _box_refit(self, cv, how):
+        n0 = len(self.doc._undo) if self.doc else 0
+        try:
+            return self._box_refit_core(cv, how)
+        finally:
+            self._box_squash(n0)
+
+    def _box_refit_core(self, cv, how):
         if cv is None or self._locked_refuse(cv):
             return
         bs = self._box_sel(cv)
@@ -8244,6 +8610,8 @@ class MainWindow(QMainWindow):
         mode = cv._xf_mode
         lines = bool(getattr(self.settings, "scale_lines", True))
         n_undo0 = len(self.doc._undo)
+        box_mem = cv.box_edit_members() if cv.box_edit_active() else set()
+        inside = set(base) if (box_mem and not copy and base <= box_mem) else set()     # 210 Stufe 2
         if copy:
             def fn(pg):                                     # Kopie beim Ziehen (192): in EINEM Durchgang
                 data, _n = V.copy_objects(pg, base)
@@ -8255,8 +8623,8 @@ class MainWindow(QMainWindow):
                 return pl2, [pl2["perm"].get(j, j) for j in added]
         else:
             def fn(pg):
-                return V.transform(pg, {b: M for b in base}, lines)
-        if not copy:
+                return V.transform(pg, {b: M for b in base}, lines, inside=inside)
+        if not copy and not inside:                         # im Behälter: Rahmen bleibt, kein Platzhalter
             try:
                 cv.show_placeholder(T)                     # 224 (1): Ergebnis sofort zeigen
             except Exception:
@@ -8283,6 +8651,12 @@ class MainWindow(QMainWindow):
         if copy and new:                                    # 283: Kopien als eigene Gruppe (nicht mit dem Original)
             self._group_copies(nref, new, n_undo0)
         nit = cv._item_by_uid(nref.uid)
+        if inside and nit is not None:                      # 210 Stufe 2: weiter im Behälter bearbeiten
+            nm = {j for j in (fitpage.remap_index(i, pl) for i in box_mem) if isinstance(j, int)}
+            try:
+                self._box_edit_show(cv, nit, nm, select=new)
+            except Exception:
+                cv.end_box_edit()
         if nit is not None and new:
             cv.set_obj_selection(nit, new)
             cv._xf_mode = mode
@@ -13008,6 +13382,10 @@ class MainWindow(QMainWindow):
 
     def _on_escape(self):
         """Esc: zuerst das Vollbild beenden, dann die Lupe, dann (beim nächsten Esc) den Vergleich."""
+        for c in (self.canvas, self.canvas2):
+            if c.box_edit_active():                 # 210 Stufe 2: Inhalt bearbeiten beenden
+                self._box_edit_finish(c)
+                return
         if any(c._meas is not None for c in (self.canvas, self.canvas2)):      # Messung ausblenden (172)
             for c in (self.canvas, self.canvas2):
                 c.clear_measure()

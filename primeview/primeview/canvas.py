@@ -472,6 +472,8 @@ class PageCanvas(GuideMixin, QGraphicsView):
     measure_requested = Signal()           # Messen per Strg+Umschalt begonnen: Knopf „Messen“ einschalten (250)
     anchor_changed = Signal(str)           # Bezugspunkt per Klick auf einen Griff (seit 1.13.1): "xf" | "crop"
     node_edit_requested = Signal()         # Strg+Doppelklick auf ein Objekt: Knoten bearbeiten (189, seit 1.15.0)
+    box_edit_requested = Signal(object, int)  # Doppelklick auf Behälter/Bildrahmen: Inhalt bearbeiten (210 Stufe 2)
+    box_edit_ended = Signal()              # Inhalt bearbeiten beendet (Klick daneben)
     obj_key = Signal(str)                  # Taste der Objektauswahl: Ausrichten (L/R/T/B/C/E/P) bzw. Anordnen
 
     def __init__(self, worker, parent=None):
@@ -525,6 +527,8 @@ class PageCanvas(GuideMixin, QGraphicsView):
         self.select_tool = False
         self._osel = None           # {"uid", "idx": set} – Auswahl auf einer Seite
         self._osel_items = []
+        self._box_edit = None                  # 210 Stufe 2: {"uid", "members", "hole", "frames", "items"}
+        self.box_hit = None                    # Rückruf (PageItem, Objektnummer) → True: Behälter/Bildrahmen
         self._csel = None           # {"uid", "ids": set} – markierte Schneidekonturen (cut_units) einer Seite
         self._xf_cut = None         # 248: markierte Schneidekonturen mit Griffen {"uid", "ids"} (statt Objekten)
         self._sel_last = None       # 254: zuletzt angeklicktes Element ("obj", Nummer) bzw. ("cut", Kontur-id)
@@ -2004,6 +2008,113 @@ class PageCanvas(GuideMixin, QGraphicsView):
             out |= {u["id"] for u in units if any(match(sg, u["id"]) for sg in sigs)}
         return out
 
+    # ---- Inhalt im Behälter bearbeiten (Punkt 210 Stufe 2, seit 1.16.32) ----------------------------------------
+    def box_edit_active(self):
+        return self._box_edit is not None
+
+    def box_edit_members(self):
+        return set(self._box_edit["members"]) if self._box_edit is not None else set()
+
+    def set_box_edit(self, it, members, hole, frames):
+        """Bearbeitungsmodus: nur die Inhalte members sind wählbar, die Seite außerhalb des Behälterpfads (hole,
+        Linienzüge in Seitenkoordinaten wie angezeigt) wird abgeblendet, frames = volle Umrisse der Inhalte."""
+        self._remove_box_edit_items()
+        self._box_edit = {"uid": it.ref.uid, "members": set(members), "hole": hole or [], "frames": frames or [],
+                          "items": []}
+        self._draw_box_edit()
+
+    def end_box_edit(self, notify=False):
+        if self._box_edit is None:
+            return
+        self._remove_box_edit_items()
+        self._box_edit = None
+        if notify:
+            self.box_edit_ended.emit()
+
+    def _remove_box_edit_items(self):
+        be = self._box_edit
+        for gi in (be or {}).get("items", []):
+            if gi.scene() is not None:
+                gi.scene().removeItem(gi)
+        if be is not None:
+            be["items"] = []
+
+    @staticmethod
+    def _poly_path(polys):
+        path = QPainterPath()
+        for pts in polys:
+            if len(pts) < 3:
+                continue
+            sub = QPainterPath(QPointF(*pts[0]))
+            for q in pts[1:]:
+                sub.lineTo(QPointF(*q))
+            sub.closeSubpath()
+            path.addPath(sub)
+        return path
+
+    def _draw_box_edit(self):
+        be = self._box_edit
+        if be is None:
+            return
+        self._remove_box_edit_items()
+        it = self._item_by_uid(be["uid"])
+        if it is None or it.scene() is None:
+            return
+        hole = self._poly_path(be["hole"])
+        page = QPainterPath()
+        page.addRect(QRectF(0, 0, it.w, it.h))
+        dim = QGraphicsPathItem(page.subtracted(hole), it)
+        dim.setPen(Qt.NoPen)
+        dim.setBrush(QBrush(QColor(235, 235, 235, 185)))
+        dim.setZValue(10.5)
+        be["items"].append(dim)
+        if be["frames"]:
+            pen = QPen(QColor(230, 0, 126), 1.0, Qt.DashLine)
+            pen.setCosmetic(True)
+            fr = QGraphicsPathItem(self._poly_path(be["frames"]), it)
+            fr.setPen(pen)
+            fr.setBrush(Qt.NoBrush)
+            fr.setZValue(10.6)
+            be["items"].append(fr)
+        for col, w, dash in ((QColor(255, 255, 255), 3.0, False), (QColor(0, 120, 215), 1.4, True)):
+            pen = QPen(col, w, Qt.DashLine if dash else Qt.SolidLine)
+            pen.setCosmetic(True)
+            gi = QGraphicsPathItem(hole, it)
+            gi.setPen(pen)
+            gi.setBrush(Qt.NoBrush)
+            gi.setZValue(10.7)
+            be["items"].append(gi)
+
+    def _box_edit_pick(self, vpos, mods):
+        """Klick im Bearbeitungsmodus: Inhalt unter dem Zeiger wählen (auch außerhalb des Behälterpfads, solange er
+        dort liegt); daneben beendet den Modus. True, wenn der Klick erledigt ist."""
+        from . import objsel
+        be = self._box_edit
+        it, p = self._item_at_view(QPointF(vpos))
+        if it is None or it.ref.uid != be["uid"]:
+            self.end_box_edit(notify=True)
+            return False
+        po, mapper = self.obj_context(it)
+        pt = objsel.to_pdf(mapper, p.x(), p.y())
+        _free, split = self.split_of(it)
+        hs = [h for h in objsel.hits(po, pt, 3.0 / max(self.z, 1e-6), split, self.combos_of(it))
+              if objsel.base_index(h) in be["members"]]
+        if not hs:
+            inside = any(self._poly_path([f]).contains(p) for f in be["frames"])
+            if inside:                                 # in der vollen Fläche eines Inhalts (außerhalb des Rahmens)
+                for f_k, f in enumerate(be["frames"]):
+                    if self._poly_path([f]).contains(p):
+                        hs = [sorted(be["members"])[min(f_k, len(be["members"]) - 1)]]
+                        break
+        if not hs:
+            self.end_box_edit(notify=True)
+            return False
+        shift = bool(mods & Qt.ShiftModifier)
+        self.set_obj_selection(it, {hs[0]}, toggle=shift, add=shift)
+        if self._osel is not None:
+            self._osel["last"] = objsel.base_index(hs[0])
+        return True
+
     def group_member_pick(self, vpos, toggle=False):
         """Strg+Klick (Punkt 102): ein einzelnes Element (Objekt bzw. Schneidekontur) wählen, auch innerhalb einer
         Gruppe oder eines Wortes. True, wenn etwas getroffen wurde."""
@@ -2037,6 +2148,8 @@ class PageCanvas(GuideMixin, QGraphicsView):
 
     def clear_obj_selection(self):
         changed = bool(self._osel and self._osel["idx"])
+        if self._box_edit is not None:
+            self.end_box_edit(notify=True)
         self._osel = None
         if self._sel_last is not None and self._sel_last[0] == "page":
             self._sel_last = None                      # 265: Seitenbezug endet mit der Auswahl
@@ -2117,6 +2230,9 @@ class PageCanvas(GuideMixin, QGraphicsView):
             cur -= idxs
         else:
             cur |= idxs
+        be = self._box_edit
+        if be is not None and (be["uid"] != it.ref.uid or not cur <= be["members"]):
+            self.end_box_edit(notify=True)
         self._draw_osel()
         self.obj_selection_changed.emit()
 
@@ -3888,6 +4004,28 @@ class PageCanvas(GuideMixin, QGraphicsView):
         """Klick mit dem Auswahlwerkzeug: oberstes Objekt (Alt: das darunter), Umschalt: hinzufügen/entfernen,
         Doppelklick: alle Objekte gleicher Farbe."""
         from . import objsel
+        if self._box_edit is not None:             # 210 Stufe 2: nur Inhalte des Behälters wählbar
+            if self._box_edit_pick(vpos, mods):
+                return
+            if double:
+                return
+        elif double and not (mods & (Qt.ShiftModifier | Qt.AltModifier)) and self.box_hit is not None:
+            it0, p0 = self._item_at_view(vpos)     # Doppelklick auf Behälter/Bildrahmen: Inhalt bearbeiten
+            if it0 is not None:
+                po0, mapper0 = self.obj_context(it0)
+                pt0 = objsel.to_pdf(mapper0, p0.x(), p0.y())
+                _f0, split0 = self.split_of(it0)
+                hs0 = self._layer_filter(po0, objsel.hits(po0, pt0, 3.0 / max(self.z, 1e-6), split0,
+                                                          self.combos_of(it0)))
+                if hs0:
+                    b0 = objsel.base_index(hs0[0])
+                    try:
+                        hit0 = self.box_hit(it0, b0)
+                    except Exception:
+                        hit0 = False
+                    if hit0:
+                        self.box_edit_requested.emit(it0.ref.uid, b0)
+                        return
         edge = self._page_edge_at(vpos)            # 265: Klick auf den Seitenrand = Seite als Ausrichtungsbezug
         if edge is not None and not double and self._page_ref_ok(edge, mods, vpos):
             self._sel_last = ("page", edge.ref.uid)
@@ -4023,7 +4161,12 @@ class PageCanvas(GuideMixin, QGraphicsView):
                 if len(u) == 1 or u <= idxs:
                     keep |= u
             idxs = keep
-        if not self._obj_member_mode(it, po):     # Punkt 109: nach Strg+Klick in einer Gruppe einzelne Objekte
+        be = self._box_edit
+        if be is not None:                         # 210 Stufe 2: nur Inhalte des Behälters
+            if be["uid"] != it.ref.uid:
+                return
+            idxs = {i for i in idxs if objsel.base_index(i) in be["members"]}
+        elif not self._obj_member_mode(it, po):   # Punkt 109: nach Strg+Klick in einer Gruppe einzelne Objekte
             idxs = self._rect_groups(it, po, idxs, touch)
         if mods & Qt.ShiftModifier:
             if self._osel is None or self._osel["uid"] != it.ref.uid:

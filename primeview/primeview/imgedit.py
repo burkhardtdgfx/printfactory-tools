@@ -643,18 +643,19 @@ def norm_vals(vals):
     tone.sort(key=lambda e: (e[0] != ALL, str(e[0])))
     grain = norm_grain(vals[4]) if len(vals) > 4 else ()
     ret = norm_retouch(vals[5]) if len(vals) > 5 else ()
-    return (b, c, s, tuple(tone), grain, ret)
+    sel = norm_selective(vals[6]) if len(vals) > 6 else ()
+    return (b, c, s, tuple(tone), grain, ret, sel)
 
 
 def is_neutral(vals):
     v = norm_vals(vals)
-    return all(abs(float(x)) < 0.5 for x in v[:3]) and not v[3] and not v[4] and not v[5]
+    return all(abs(float(x)) < 0.5 for x in v[:3]) and not v[3] and not v[4] and not v[5] and not v[6]
 
 
 def color_neutral(vals):
     """Ohne Farbanpassung/Körnung (Retusche kann gesetzt sein)."""
     v = norm_vals(vals)
-    return all(abs(float(x)) < 0.5 for x in v[:3]) and not v[3] and not v[4]
+    return all(abs(float(x)) < 0.5 for x in v[:3]) and not v[3] and not v[4] and not v[6]
 
 
 def describe_vals(vals):
@@ -670,6 +671,8 @@ def describe_vals(vals):
             ([f"{n_ch} Kanal" if n_ch == 1 else f"{n_ch} Kanäle"] if n_ch else [])
         what = " und ".join(w for w, n in (("Tonwertkorrektur", n_lv), ("Gradationskurve", n_cv)) if n)
         parts.append(f"{what} ({' + '.join(ks)})")
+    if v[6]:
+        parts.append("Selektive Farbe (" + ", ".join(SEL_NAMES.get(e[0], e[0]) for e in v[6]) + ")")
     if v[4]:
         g = v[4]
         t = f"Körnung {g[0]:.1f} % · {g[1]:.2f} mm".replace(".", ",")
@@ -1130,6 +1133,245 @@ def apply_grain(v, info, g, origin_y=None, W=None, H=None, x0=0, y0=0, noise=Non
     return np.clip(v, 0.0, 1.0)
 
 
+# ---------------------------------------------------------------------------
+# Selektive Farbkorrektur (Punkt 346, seit 1.16.33)
+# ---------------------------------------------------------------------------
+# Eintrag je Farbbereich: (Bereich, Farbton °, Sättigung, Helligkeit, C, M, Y, K, relativ, Mitte °, Breite °, Übergang °,
+# Mindestsättigung, Helligkeit von, Helligkeit bis). Feste Bereiche wie Photoshop (Rot … Schwarz) über RGB-Anteile,
+# eigene Bereiche (e1–e3) über Farbton/Buntheit/Helligkeit in LCh (Lab). Farbton/Sättigung/Helligkeit wirken in LCh,
+# C/M/Y/K bei CMYK-Bildern direkt auf den Kanälen (Schwarzaufbau bleibt), bei RGB auf den Gegenfarben (C = 1 − R …,
+# K auf alle drei). Gewicht 0–1 je Pixel – weiche Übergänge; die Bereiche werden vom Stand vor dieser Stufe bestimmt.
+SEL_FIXED = ("red", "yellow", "green", "cyan", "blue", "magenta", "white", "neutral", "black")
+SEL_CUSTOM = ("e1", "e2", "e3")
+SEL_KEYS = SEL_FIXED + SEL_CUSTOM
+SEL_NAMES = {"red": "Rot", "yellow": "Gelb", "green": "Grün", "cyan": "Cyan", "blue": "Blau", "magenta": "Magenta",
+             "white": "Weiß", "neutral": "Neutral", "black": "Schwarz", "e1": "Eigener Bereich 1",
+             "e2": "Eigener Bereich 2", "e3": "Eigener Bereich 3"}
+SEL_DEFAULT = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, True, 0.0, 15.0, 45.0, 10.0, 0.0, 100.0)
+
+
+def sel_entry(key, vals=None):
+    """Vollständiger, bereinigter Eintrag für Bereich key."""
+    v = (list(vals or ()) + list(SEL_DEFAULT[len(vals or ()):]))[:14]
+    h = round(min(max(float(v[0]), -180.0), 180.0), 1)
+    sl = [round(min(max(float(x), -100.0), 100.0), 1) for x in v[1:7]]
+    rel = bool(v[7])
+    hc = round(float(v[8]) % 360.0, 1)
+    hin = round(min(max(float(v[9]), 0.0), 180.0), 1)
+    hout = round(min(max(float(v[10]), hin), 180.0), 1)
+    minc = round(min(max(float(v[11]), 0.0), 100.0), 1)
+    llo = round(min(max(float(v[12]), 0.0), 100.0), 1)
+    lhi = round(min(max(float(v[13]), llo), 100.0), 1)
+    return (str(key), h) + tuple(sl) + (rel, hc, hin, hout, minc, llo, lhi)
+
+
+def sel_active(e):
+    return abs(e[1]) >= 0.05 or any(abs(x) >= 0.05 for x in e[2:8])
+
+
+def norm_selective(sel):
+    out = {}
+    for e in (sel or ()):
+        try:
+            if str(e[0]) not in SEL_KEYS:
+                continue
+            n = sel_entry(e[0], e[1:])
+            if sel_active(n):
+                out[n[0]] = n
+        except Exception:
+            continue
+    return tuple(out[k] for k in SEL_KEYS if k in out)
+
+
+def _sel_rgb_lab(v, info, prof, need_lab):
+    """(RGB 0–1, Lab oder None, Hinweis) als Grundlage der Bereiche."""
+    np = _np()
+    fam, n = info.family, v.shape[2]
+    if fam == "rgb" and n == 3:
+        return v, (_srgb_to_lab(v) if need_lab else None), ""
+    if fam == "cmyk" and n == 4:
+        if prof:
+            try:
+                Image = upscale._pil()
+                from PIL import ImageCms
+                fwd, _b = _icc_transforms(prof, "CMYK")
+                a8 = np.clip(np.rint(v * 255.0), 0, 255).astype(np.uint8)
+                lab8 = np.asarray(ImageCms.applyTransform(Image.fromarray(np.ascontiguousarray(a8), "CMYK"), fwd))
+                lab = np.empty(lab8.shape, np.float32)
+                lab[..., 0] = lab8[..., 0].astype(np.float32) * (100.0 / 255.0)
+                lab[..., 1:] = lab8[..., 1:].view(np.int8).astype(np.float32)
+                return _lab_to_srgb(lab).astype(np.float32), lab, ""
+            except Exception:
+                pass
+        k = 1.0 - v[..., 3:4]
+        rgb = (1.0 - v[..., :3]) * k
+        return rgb, (_srgb_to_lab(rgb) if need_lab else None), "Bereiche ohne Profil (Näherung)"
+    return None, None, "Selektive Farbe nur bei RGB- und CMYK-Bildern"
+
+
+def _fixed_weight(rgb, key):
+    np = _np()
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    md = r + g + b - mx - mn
+    if key == "white":
+        return np.clip((mn - 0.5) * 2.0, 0.0, 1.0)
+    if key == "black":
+        return np.clip((0.5 - mx) * 2.0, 0.0, 1.0)
+    if key == "neutral":
+        return np.clip(1.0 - (np.abs(mx - 0.5) + np.abs(mn - 0.5)), 0.0, 1.0)
+    top = {"red": r, "green": g, "blue": b}.get(key)
+    if top is not None:                                 # Primärfarbe: Kanal ist der größte
+        return np.where(top >= mx, mx - md, 0.0)
+    low = {"yellow": b, "cyan": r, "magenta": g}[key]    # Mischfarbe: Gegenkanal ist der kleinste
+    return np.where(low <= mn, md - mn, 0.0)
+
+
+def _smooth(t):
+    np = _np()
+    t = np.clip(t, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _custom_weight(lab, e):
+    np = _np()
+    hc, hin, hout, minc, llo, lhi = e[9:15]
+    L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
+    C = np.hypot(a, b)
+    h = np.degrees(np.arctan2(b, a)) % 360.0
+    d = np.abs((h - hc + 180.0) % 360.0 - 180.0)
+    if hout > hin + 1e-6:
+        wh = 1.0 - _smooth((d - hin) / (hout - hin))
+    else:
+        wh = (d <= hin).astype(np.float32)
+    wc = _smooth((C - (minc - 4.0)) / 8.0) if minc > 0 else np.ones_like(C)
+    wl = _smooth((L - (llo - 4.0)) / 8.0) * (1.0 - _smooth((L - (lhi - 4.0)) / 8.0)) \
+        if (llo > 0 or lhi < 100) else np.ones_like(L)
+    return (wh * wc * wl).astype(np.float32)
+
+
+def selective_weight(v, info, e, prof=None):
+    """Gewicht 0–1 je Pixel für Bereich e (Werte 0–1 wie in adjust_array) bzw. None (Bildart nicht möglich)."""
+    e = sel_entry(e[0], e[1:]) if len(e) < 15 else e
+    custom = e[0] in SEL_CUSTOM
+    rgb, lab, _n = _sel_rgb_lab(v, info, prof, custom)
+    if rgb is None:
+        return None
+    return _custom_weight(lab, e) if custom else _fixed_weight(rgb, e[0]).astype(_np().float32)
+
+
+def _lch_adjust(lab, w, e):
+    np = _np()
+    out = lab.copy()
+    L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
+    C = np.hypot(a, b)
+    h = np.arctan2(b, a)
+    if abs(e[1]) >= 0.05:
+        h = h + np.radians(e[1]) * w
+    if abs(e[2]) >= 0.05:
+        C = C * np.maximum(0.0, 1.0 + w * e[2] / 100.0)
+    if abs(e[3]) >= 0.05:
+        k = w * e[3] / 100.0
+        L = np.where(k > 0, L + k * (100.0 - L), L + k * L)
+    out[..., 0] = np.clip(L, 0.0, 100.0)
+    out[..., 1] = C * np.cos(h)
+    out[..., 2] = C * np.sin(h)
+    return out
+
+
+def apply_selective(v, info, sel, prof=None):
+    """Selektive Farbkorrektur auf v (0–1 wie gespeichert nach /Decode, CMYK = Farbauftrag). Rückgabe (v, Hinweis)."""
+    np = _np()
+    sel = norm_selective(sel)
+    if not sel:
+        return v, ""
+    fam, n = info.family, v.shape[2]
+    custom = any(e[0] in SEL_CUSTOM for e in sel)
+    rgb, lab, note = _sel_rgb_lab(v, info, prof, custom)
+    if rgb is None:
+        return v, note
+    ws = [(e, _custom_weight(lab, e) if e[0] in SEL_CUSTOM else _fixed_weight(rgb, e[0]).astype(np.float32))
+          for e in sel]
+    v = v.astype(np.float32, copy=True)
+    is_cmyk = fam == "cmyk" and n == 4
+    for e, w in ws:
+        if not np.any(w > 1e-4):
+            continue
+        hsl = abs(e[1]) >= 0.05 or abs(e[2]) >= 0.05 or abs(e[3]) >= 0.05
+        if hsl:
+            if not is_cmyk:
+                v = _lab_to_srgb(_lch_adjust(_srgb_to_lab(v), w, e)).astype(np.float32)
+            elif prof:
+                try:
+                    Image = upscale._pil()
+                    from PIL import ImageCms
+                    fwd, back = _icc_transforms(prof, "CMYK")
+                    a8 = np.clip(np.rint(v * 255.0), 0, 255).astype(np.uint8)
+                    lab8 = np.asarray(ImageCms.applyTransform(Image.fromarray(np.ascontiguousarray(a8), "CMYK"),
+                                                              fwd)).copy()
+                    lab_c = np.empty(lab8.shape, np.float32)
+                    lab_c[..., 0] = lab8[..., 0] * (100.0 / 255.0)
+                    lab_c[..., 1:] = lab8[..., 1:].view(np.int8).astype(np.float32)
+                    base = np.asarray(ImageCms.applyTransform(Image.fromarray(lab8, "LAB"), back),
+                                      dtype=np.float32) / 255.0
+                    nl = _lch_adjust(lab_c, w, e)
+                    lab8[..., 0] = np.clip(np.rint(nl[..., 0] * 2.55), 0, 255).astype(np.uint8)
+                    lab8[..., 1:] = np.clip(np.rint(nl[..., 1:]), -128, 127).astype(np.int8).view(np.uint8)
+                    new = np.asarray(ImageCms.applyTransform(Image.fromarray(lab8, "LAB"), back),
+                                     dtype=np.float32) / 255.0
+                    # nur die Änderung übertragen: Schwarzaufbau und Pixel außerhalb des Bereichs bleiben
+                    v = np.clip(v + (new - base), 0.0, 1.0)
+                    note = note or "Farbton/Sättigung/Helligkeit bei CMYK über Lab (Änderung je Kanal übertragen)"
+                except Exception:
+                    pass
+            else:                                       # ohne Profil: auf C/M/Y als RGB, Schwarz bleibt
+                rgb3 = 1.0 - v[..., :3]
+                v[..., :3] = 1.0 - _lab_to_srgb(_lch_adjust(_srgb_to_lab(rgb3), w, e)).astype(np.float32)
+                note = note or "Farbton/Sättigung/Helligkeit bei CMYK ohne Profil (Näherung)"
+        adj = e[4:8]
+        if any(abs(x) >= 0.05 for x in adj):
+            rel = e[8]
+            if is_cmyk:
+                for i in range(4):
+                    if abs(adj[i]) >= 0.05:
+                        cur = v[..., i]
+                        d = adj[i] / 100.0 * (cur if rel else 1.0)
+                        v[..., i] = np.clip(cur + w * d, 0.0, 1.0)
+            elif fam == "rgb" and n == 3:
+                for i in range(3):
+                    a_ = adj[i] + adj[3]
+                    if abs(a_) >= 0.05:
+                        cur = 1.0 - v[..., i]
+                        d = a_ / 100.0 * (cur if rel else 1.0)
+                        v[..., i] = 1.0 - np.clip(cur + w * d, 0.0, 1.0)
+    return np.clip(v, 0.0, 1.0), note
+
+
+def sel_probe(arr, info, x, y, inverted=None, prof=None):
+    """Pipette „Bereich wählen“: Farbe am Pixel (x, y) (3 × 3 gemittelt) → dict(L, C, h, fixed={Bereich: Gewicht})
+    bzw. None."""
+    np = _np()
+    h, w = arr.shape[:2]
+    x0, x1 = max(0, int(x) - 1), min(w, int(x) + 2)
+    y0, y1 = max(0, int(y) - 1), min(h, int(y) + 2)
+    v = unit_values(arr[y0:y1, x0:x1], inverted).reshape(1, -1, arr.shape[2]).mean(axis=1, keepdims=True)
+    rgb, lab, _n = _sel_rgb_lab(v.astype(np.float32), info, prof, True)
+    if rgb is None:
+        return None
+    L, a, b = (float(t) for t in lab[0, 0])
+    fixed = {k: float(_fixed_weight(rgb, k)[0, 0]) for k in SEL_FIXED}
+    return {"L": L, "C": math.hypot(a, b), "h": math.degrees(math.atan2(b, a)) % 360.0, "fixed": fixed}
+
+
+def lch_to_rgb8(L, C, h):
+    """Anzeigefarbe für den Farbtonbalken."""
+    np = _np()
+    lab = np.array([[[L, C * math.cos(math.radians(h)), C * math.sin(math.radians(h))]]], np.float32)
+    r = _lab_to_srgb(lab)[0, 0]
+    return tuple(int(round(float(t) * 255)) for t in r)
+
+
 def adjust_array(arr, info, vals, inverted=None, cmyk_profile=None, origin_y=None, region=None, grain=True,
                  view=None, retouch=True):
     """Pixel (wie gespeichert) anpassen. vals = (Helligkeit, Kontrast, Sättigung[, Tonwert[, Körnung]]) – siehe
@@ -1209,6 +1451,10 @@ def adjust_array(arr, info, vals, inverted=None, cmyk_profile=None, origin_y=Non
         v = 1.0 - curve(1.0 - v)
         if s:
             note = "Sättigung nicht bei Spotfarben-Bildern"
+    if vals[6]:                                          # 346: selektive Farbkorrektur
+        v, n2 = apply_selective(v, info, vals[6], cmyk_profile)
+        if n2:
+            note = (note + " · " if note else "") + n2
     if grain and vals[4]:
         W, H, x0, y0 = region or (arr.shape[1], arr.shape[0], 0, 0)
         v = apply_grain(v, info, vals[4], origin_y, W, H, x0, y0)
@@ -1949,6 +2195,79 @@ def orient_uv(u, v, o):
     if fy:
         v = 1.0 - v
     return u, v
+
+
+def unorient_uv(u, v, o):
+    """Umkehrung von orient_uv (347)."""
+    if not o or o == ORIENT_NONE:
+        return u, v
+    swap, fx, fy = o
+    if fy:
+        v = 1.0 - v
+    if fx:
+        u = 1.0 - u
+    if swap:
+        u, v = v, u
+    return u, v
+
+
+def _orient_vec(dx, dy, o, inverse=False):
+    if not o or o == ORIENT_NONE:
+        return dx, dy
+    swap, fx, fy = o
+    if not inverse:
+        if swap:
+            dx, dy = dy, dx
+        if fx:
+            dx = -dx
+        if fy:
+            dy = -dy
+    else:
+        if fy:
+            dy = -dy
+        if fx:
+            dx = -dx
+        if swap:
+            dx, dy = dy, dx
+    return dx, dy
+
+
+def orient_dims(w, h, o):
+    """Breite, Höhe in Lage o."""
+    return (h, w) if o and o != ORIENT_NONE and o[0] else (w, h)
+
+
+def orient_box(box, w, h, o):
+    """Pixelrechteck (x0, y0, x1, y1) eines Bildes w × h in Lage o."""
+    if not o or o == ORIENT_NONE or box is None:
+        return box
+    x0, y0, x1, y1 = box
+    swap, fx, fy = o
+    if swap:
+        x0, y0, x1, y1 = y0, x0, y1, x1
+        w, h = h, w
+    if fx:
+        x0, x1 = w - x1, w - x0
+    if fy:
+        y0, y1 = h - y1, h - y0
+    return x0, y0, x1, y1
+
+
+def orient_vals(vals, o, inverse=False):
+    """347: Pinselstriche der Körnung und Retusche-Striche (normierte Bildkoordinaten) in die Lage o umrechnen
+    (inverse=True: zurück in die gespeicherte Lage). Größen beziehen sich auf die längere Seite und bleiben."""
+    v = norm_vals(vals)
+    if not o or o == ORIENT_NONE:
+        return v
+    pt = unorient_uv if inverse else orient_uv
+    g = v[4]
+    if g and g[6]:
+        g = g[:6] + (tuple((m, sz, hd, tuple(pt(u, w_, o) for u, w_ in pts)) for m, sz, hd, pts in g[6]),) + g[7:]
+    rt = []
+    for st in v[5]:
+        dx, dy = _orient_vec(st[0], st[1], o, inverse)
+        rt.append((dx, dy) + tuple(st[2:5]) + (tuple(pt(u, w_, o) for u, w_ in st[5]),) + tuple(st[6:]))
+    return norm_vals(v[:4] + (g, tuple(rt)) + v[6:])
 
 
 def unorient(a, o):

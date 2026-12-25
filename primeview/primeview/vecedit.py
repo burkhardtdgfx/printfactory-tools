@@ -634,17 +634,24 @@ def _stroke_xform_body(page, o, st, m, scale_lines):
     return [_mat_ins(invC)] + other + [_ins([round(float(lw), 6)], "w")] + to_ops(subs) + [paint]
 
 
-def transform(page, mats, scale_lines=True):
+def transform(page, mats, scale_lines=True, inside=()):
     """Objekte transformieren (Verschieben/Skalieren/Drehen, seit 1.13.0 Punkt 155): mats = {Objektnummer: Matrix
-    [a b c d e f] im PDF-Seitenraum}. scale_lines=False hält die Linienbreiten fest. Rückgabe: (Plan, Anzahl)."""
+    [a b c d e f] im PDF-Seitenraum}. scale_lines=False hält die Linienbreiten fest.
+    inside (210 Stufe 2): Objekte, die als Inhalt im Behälter bearbeitet werden – sie bleiben an ihrer Stelle in der
+    Behältergruppe, nur der Inhalt wird verändert, der Behälterpfad bleibt stehen. Rückgabe: (Plan, Anzahl)."""
     from shapely import affinity
     mats = {i: [float(v) for v in m] for i, m in mats.items() if not is_identity(m)}
     if not mats:
         return None, 0
     objs = _check(page, mats)
     scan0 = Scan(page.instrs, [o.span[0] for o in objs])
+    inside = {o.idx for o in objs if o.idx in set(inside or ())
+              and _box_seg(scan0.states[o.span[0]].replay) is not None}
     dests = {}
     for o in objs:
+        if o.idx in inside:
+            dests[o.idx] = o.span[0]                    # bleibt in der Behältergruppe
+            continue
         m = mats[o.idx]
         g = affinity.affine_transform(o.geom, [m[0], m[2], m[1], m[3], m[4], m[5]]) if o.geom is not None else None
         p = o.span[0] if scan0.free(o.span[0], g) else scan0.find(o.span[1] + 1, g, forward=True)
@@ -662,8 +669,11 @@ def transform(page, mats, scale_lines=True):
         p = dests[o.idx]
         st = scan.states[o.span[0]]
         m = mats[o.idx]
-        sbody = _stroke_xform_body(page, o, st, m, scale_lines) if o.kind in ("stroke", "both") else None
-        if sbody is not None:                   # 307: Kontur – Pfadpunkte umrechnen, Linie bleibt gleichmäßig
+        sbody = _stroke_xform_body(page, o, st, m, scale_lines) if o.kind in ("stroke", "both") \
+            and o.idx not in inside else None
+        if o.idx in inside:
+            blk = _inside_block(page, o, st, scan.states[p], m)
+        elif sbody is not None:                   # 307: Kontur – Pfadpunkte umrechnen, Linie bleibt gleichmäßig
             blk = block(page, o, st, scan.states[p], body=sbody)
         else:
             blk = block(page, o, st, scan.states[p], M=m)
@@ -2534,6 +2544,301 @@ def _strip_box(rp):
         keep.append(rp[k])
         k += 1
     return keep
+
+
+def _box_seg(rp):
+    """Behälterpfad im Zustandsverlauf: (k, j) = Index des /PVbox-gs und des „n“ danach, sonst None."""
+    k = next((n for n, x in enumerate(rp) if _is_box_gs(x)), None)
+    if k is None:
+        return None
+    j = k + 1
+    while j < len(rp) and str(rp[j].operator) != "n":
+        j += 1
+    return (k, j) if j < len(rp) else None
+
+
+def _ctm_of(rp, upto):
+    """Matrix (Benutzer- → Seitenraum) nach den cm-Befehlen in rp[:upto]."""
+    m = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    for x in rp[:upto]:
+        if str(x.operator) == "cm":
+            m = _mul6([float(v) for v in x.operands], m)
+    return m
+
+
+def _inside_block(page, o, st_obj, st_dest, M):
+    """210 Stufe 2: Block für einen Behälterinhalt, der im Behälter verändert wird – die Matrix M (Seitenraum) wirkt
+    erst nach dem Behälterpfad, der Rahmen bleibt stehen."""
+    inv = objsel._inv(st_dest.ctm)
+    if inv is None:
+        raise Refused("Matrix am Zielort nicht umkehrbar")
+    rp = compact_replay(st_obj.replay)
+    seg = _box_seg(rp)
+    if seg is None:
+        return block(page, o, st_obj, st_dest, M=M)
+    j = seg[1]
+    C = _ctm_of(rp, j + 1)
+    Ci = objsel._inv(C)
+    if Ci is None:
+        raise Refused("Matrix im Behälter nicht umkehrbar")
+    X = _mul6(_mul6(C, M), Ci)                          # M im Seitenraum, ausgedrückt im Raum nach dem Pfad
+    out = list(st_obj.mc)
+    out.append(CSI([], OP("q")))
+    out.append(_mat_ins(inv))
+    out += _prelude(page)
+    out += rp[:j + 1]
+    if not is_identity(X):
+        out.append(_mat_ins(X))
+    out += rp[j + 1:]
+    out += _obj_instrs(page, o)
+    out.append(CSI([], OP("Q")))
+    out += [CSI([], OP("EMC")) for _ in st_obj.mc]
+    return out
+
+
+def box_info(page, idx):
+    """Behälterpfad und volles Inhaltsrechteck eines Inhaltsobjekts für die Anzeige beim Bearbeiten (Seitenraum):
+    (Teilpfade als Punktlisten, Hüllform des Inhalts als Punktliste) oder None."""
+    o = page.obj(idx)
+    if o.span is None:
+        return None
+    c = box_clip_subs(page, o)
+    if c is None:
+        return None
+    polys = [[(float(p[0]), float(p[1])) for p in flatten(dict(s_, closed=True))] for s_ in c[0]]
+    if o.kind == "image" and o.ctm:
+        m = o.ctm
+        full = [corel._tp(m, x, y) for x, y in ((0, 0), (1, 0), (1, 1), (0, 1))]
+    elif o.geom is not None and not o.geom.is_empty:
+        x0, y0, x1, y1 = o.geom.bounds
+        full = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    else:
+        full = None
+    return polys, full
+
+
+def box_tree(page):
+    """210 Stufe 2 (6): Behälter der Seite für den Objektmanager – [{"contents": [Nummern], "strokes": [Nummern]}]
+    in Stapelreihenfolge. Ein Durchlauf über die Befehle, nur wenn die Seite Behälter enthält."""
+    try:
+        egs = page.page.obj.Resources.get("/ExtGState")
+        if not isinstance(egs, pikepdf.Dictionary) or BOX_GS not in egs:
+            return []
+    except Exception:
+        return []
+    stack, groups, pend_s = [], {}, []
+    for p, ins in enumerate(page.instrs):
+        if not isinstance(ins, CSI):
+            continue
+        op = str(ins.operator)
+        if op == "q":
+            stack.append(p)
+        elif op == "Q":
+            if stack:
+                stack.pop()
+        elif op == "gs" and ins.operands:
+            nm = str(ins.operands[0])
+            if nm == BOX_GS and stack:
+                groups.setdefault(stack[-1], None)
+            elif nm == BOX_STROKE_GS:
+                pend_s.append(p)
+    out, last = [], -1
+    for q0 in sorted(groups):
+        q1 = _q_close(page, q0)
+        if q1 is None or q0 < last:                    # Block eines Inhalts innerhalb der Behältergruppe
+            continue
+        last = q1
+        cont = sorted(v for k, v in page.paint_of.items() if q0 < k < q1)
+        if cont:
+            out.append({"q": (q0, q1), "contents": cont, "strokes": []})
+    paints = sorted(page.paint_of.items())
+    for p in pend_s:
+        nxt = next((v for k, v in paints if k > p), None)
+        if nxt is None:
+            continue
+        best = None
+        for b in out:                                  # Kontur-Kopie gehört zum Behälter direkt darunter
+            if b["q"][1] < p and (best is None or b["q"][1] > best["q"][1]):
+                best = b
+        if best is not None and nxt not in best["strokes"]:
+            best["strokes"].append(nxt)
+    for b in out:
+        b.pop("q", None)
+    return out
+
+
+# ---- fremde Bildrahmen (Canva, InDesign, Illustrator) als Behälter übernehmen ------------------------------------
+def _clip_events(page, upto):
+    """Beschneidungen, die an Position upto gelten: [(Pfadanfang, Index des W, innerstes q davor oder None)]."""
+    stack = [[]]
+    qpos = []
+    start = None
+    for p in range(min(upto, len(page.instrs))):
+        ins = page.instrs[p]
+        if not isinstance(ins, CSI):
+            continue
+        op = str(ins.operator)
+        if op == "q":
+            stack.append([])
+            qpos.append(p)
+        elif op == "Q":
+            if len(stack) > 1:
+                stack.pop()
+                qpos.pop()
+        elif op in PATH_OPS:
+            if start is None:
+                start = p
+        elif op in ("W", "W*"):
+            if start is not None:
+                stack[-1].append((start, p, qpos[-1] if qpos else None))
+        elif op in PAINT_OPS:
+            start = None
+    return [e for lv in stack for e in lv]
+
+
+def _frame_of(page, o, scan=None):
+    """Einfacher Bildrahmen um ein Bild: genau eine Beschneidung schneidet etwas vom Bild ab, sie steht in einer
+    q…Q-Gruppe, die nur dieses Bild malt. → dict (Gruppe, Pfad, Zustand) oder Grund (Text)."""
+    from shapely.geometry import Polygon
+    if o.kind != "image" or o.span is None or not o.ctm:
+        return "kein Bild"
+    if o.span[2]:
+        return "kein Bild"
+    st = (scan or Scan(page.instrs, [o.span[0]])).states[o.span[0]]
+    rp = st.replay
+    if _box_seg(rp) is not None:
+        return "liegt schon in einem Behälter"
+    m = o.ctm
+    quad = Polygon([corel._tp(m, x, y) for x, y in ((0, 0), (1, 0), (1, 1), (0, 1))])
+    if quad.is_empty or quad.area <= 1e-6:
+        return "Bild ohne Fläche"
+    ids = {id(x): n for n, x in enumerate(rp)}
+    cut = []
+    for a, w, q0 in _clip_events(page, o.span[0]):
+        k = ids.get(id(page.instrs[a]))
+        if k is None:
+            continue
+        j = k
+        while j < len(rp) and str(rp[j].operator) != "n":
+            j += 1
+        if j >= len(rp):
+            continue
+        C = _ctm_of(rp, k)
+        ops = [x for x in rp[k:j] if str(x.operator) in PATH_OPS]
+        subs = subpaths_from_ops(ops, lambda x, y: corel._tp(C, x, y))
+        if not subs:
+            continue
+        eo = str(rp[j - 1].operator) == "W*"
+        try:
+            g = corel._obj_geometry({"kind": "fill", "subs": [flatten(dict(s_, closed=True)) for s_ in subs],
+                                     "eo": eo})
+        except Exception:
+            g = None
+        if g is None or g.is_empty:
+            continue
+        try:
+            if g.buffer(CLIP_TOL).covers(quad):
+                continue                                # schneidet nichts ab (z. B. Seitenbeschneidung)
+        except Exception:
+            continue
+        cut.append({"k": k, "j": j, "q0": q0, "subs": subs, "eo": eo, "geom": g})
+    if not cut:
+        return "Bild ist nicht beschnitten"
+    own = []                                            # nur Beschneidungen, deren Gruppe allein dieses Bild malt
+    for c in cut:                                       # (Seitenrand-Beschneidungen gelten für viele Objekte)
+        if c["q0"] is None:
+            continue
+        q1 = _q_close(page, c["q0"])
+        if q1 is None or q1 < o.span[1]:
+            continue
+        if any(c["q0"] < k_ < q1 and v != o.idx for k_, v in page.paint_of.items()):
+            continue
+        c["q1"] = q1
+        own.append(c)
+    if not own:
+        return "Beschneidung gilt für mehrere Objekte (z. B. Seitenrand)"
+    if len(own) > 1:
+        return "mehrere Beschneidungen übereinander"
+    c = own[0]
+    c["state"] = st
+    return c
+
+
+def clip_frames(page, idxs):
+    """Nummern unter idxs, die Bilder in einem einfachen fremden Bildrahmen sind (übernehmbar)."""
+    cand = []
+    for i in sorted(set(idxs)):
+        try:
+            o = page.obj(i)
+        except Exception:
+            continue
+        if o.kind == "image" and o.span is not None and not o.span[2]:
+            cand.append(o)
+    if not cand:
+        return []
+    scan = Scan(page.instrs, [o.span[0] for o in cand])
+    out = []
+    for o in cand:
+        try:
+            if isinstance(_frame_of(page, o, scan), dict):
+                out.append(o.idx)
+        except Exception:
+            pass
+    return out
+
+
+def adopt_clip(page, idxs):
+    """210 Stufe 2: Bilder in einem einfachen fremden Bildrahmen (eine Beschneidung, eigene Gruppe – so schreiben
+    Canva, InDesign und Illustrator Bildrahmen) in Behälter von PrimeView umwandeln: die Gruppe wird durch eine
+    Behältergruppe ohne sichtbare Behälterform (wie 215) mit demselben Pfad ersetzt, das Aussehen bleibt gleich.
+    Rückgabe (Plan, [neue Nummern])."""
+    if isinstance(idxs, int):
+        idxs = [idxs]
+    objs = [page.obj(i) for i in sorted(set(idxs))]
+    imgs = [o for o in objs if o.kind == "image" and o.span is not None and not o.span[2]]
+    if not imgs:
+        raise Refused("kein Bild markiert")
+    scan = Scan(page.instrs, [o.span[0] for o in imgs])
+    frames, why = [], None
+    for o in imgs:
+        f = _frame_of(page, o, scan)
+        if isinstance(f, dict):
+            frames.append((o, f))
+        else:
+            why = why or f
+    if not frames:
+        raise Refused(why or "kein einfacher Bildrahmen")
+    ranges = sorted((f["q0"], f["q1"]) for _o, f in frames)
+    for (a0, a1), (b0, _b1) in zip(ranges, ranges[1:]):
+        if b0 <= a1:
+            raise Refused("Bildrahmen ineinander verschachtelt")
+    want = [f["q0"] for _o, f in frames]
+    scan2 = Scan(page.instrs, want)
+    page.mark_gs(BOX_GS)
+    inserts, removes, markers = {}, set(), {}
+    for o, f in frames:
+        st = f["state"].copy()
+        rp = list(st.replay)
+        st.replay = rp[:f["k"]] + rp[f["j"] + 1:]
+        st_dest = scan2.states[f["q0"]]
+        outer = st_dest.mc                              # Markierungen (Ebenen …), die um die Gruppe offen bleiben
+        if [id(x) for x in st.mc[:len(outer)]] != [id(x) for x in outer]:
+            raise Refused("Markierungen um den Bildrahmen nicht eindeutig")
+        st.mc = st.mc[len(outer):]
+        inv = objsel._inv(st_dest.ctm)
+        if inv is None:
+            raise Refused("Matrix am Zielort nicht umkehrbar")
+        grp = [CSI([], OP("q")), _mat_ins(inv), CSI([pikepdf.Name(BOX_GS)], OP("gs"))]
+        grp += to_ops(f["subs"], closed_all=True)
+        grp += [CSI([], OP("W*" if f["eo"] else "W")), CSI([], OP("n"))]
+        body = grp + block(page, o, st, _St0) + [CSI([], OP("Q"))]
+        removes |= set(range(f["q0"], f["q1"] + 1))
+        inserts[f["q0"]] = [(("m", o.idx), body)]
+        markers[("m", o.idx)] = o.idx
+    out, seq = assemble(page, removes, inserts, markers)
+    perm, _new = _perm(page, out, seq)
+    page.write(out)
+    return {"delete": [], "partial": [], "perm": perm, "hidden": 0, "front": 0}, [perm[o.idx] for o, _f in frames]
 
 
 def unclip(page, idxs):
