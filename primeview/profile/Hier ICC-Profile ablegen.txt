@@ -1,0 +1,3 @@
+﻿Hier kann ISOcoated_v2_eci.icc (oder ein anderes CMYK-Profil) abgelegt werden.
+PrimeView sucht ISO Coated v2 außerdem im Profilordner von ProofView und im
+Windows-Farbordner (C:\Windows\System32\spool\drivers\color).

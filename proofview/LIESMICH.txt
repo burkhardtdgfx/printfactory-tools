@@ -1,0 +1,538 @@
+﻿ProofView 2.0 – PDF-Viewer mit Softproof und Preflight
+=======================================================
+
+ProofView zeigt PDFs farbverbindlich so an, wie sie mit einem gewählten
+CMYK-Ausgabeprofil gedruckt würden, und prüft die Datei auf typische
+Druckdaten-Probleme. Es ist ein reiner Viewer – die PDF wird nie verändert.
+
+
+EINRICHTUNG (einmalig)
+----------------------
+1. Ghostscript installieren (64 Bit, kostenlos):
+   https://ghostscript.com/releases/gsdnld.html
+   ProofView findet die Installation unter C:\Program Files\gs automatisch.
+
+2. Python 3.11 oder neuer installieren:
+   https://www.python.org/downloads/
+   Beim Setup „Add python.exe to PATH“ anhaken.
+   (Python wird nur zum Bauen gebraucht, nicht zum Benutzen.)
+
+3. Den Ordner „proofview“ entpacken und build.bat doppelklicken.
+   Nach einigen Minuten öffnet sich der Ordner „dist“ mit
+     ProofView_Setup_<Version>.exe   – das Setup-Programm.
+   build.bat installiert dafür beim ersten Mal das kostenlose Inno Setup
+   (über winget). Klappt das nicht: https://jrsoftware.org/isdl.php
+
+4. ProofView_Setup_<Version>.exe auf jedem Rechner ausführen, auf dem ProofView
+   laufen soll (auch auf anderen Workstations – Python wird dort nicht gebraucht,
+   Ghostscript aber schon). Das Setup
+     - installiert nach C:\Program Files\ProofView,
+     - legt eine Verknüpfung im Startmenü (optional auch auf dem Desktop) an,
+     - trägt ProofView unter „Öffnen mit“ für PDF-Dateien ein,
+     - ersetzt bei einem Update die alte Version (Einstellungen bleiben erhalten),
+     - lässt sich unter Einstellungen → Apps wieder deinstallieren.
+   Windows warnt beim ersten Start des Setups evtl. („Der Computer wurde durch
+   Windows geschützt“), weil das Setup nicht signiert ist:
+   „Weitere Informationen“ → „Trotzdem ausführen“.
+
+   Ohne Setup geht es auch: den kompletten Ordner dist\ProofView kopieren.
+   Die ProofView.exe allein reicht nicht – sie braucht den Ordner „_internal“
+   daneben.
+
+5. Eigene ICC-Profile am besten in einen eigenen Ordner (z. B. auf dem
+   Netzlaufwerk) legen und unter Einstellungen → Farbe eintragen – unter
+   C:\Program Files darf man ohne Administratorrechte nichts ändern.
+
+
+PROFILE
+-------
+Im Profil-Menü erscheinen alle CMYK-Ausgabeprofile aus
+  - dem Ordner „profile“ neben ProofView.exe (dort einfach .icc-Dateien ablegen),
+  - den Ordnern unter Einstellungen → Farbe → Zusätzliche Profilordner
+    (z. B. der Profilordner von PrintFactory),
+  - dem Windows-Farbprofilordner (C:\Windows\System32\spool\drivers\color).
+Lange Profilnamen: Tooltip über dem Profilfeld (und über jedem Listeneintrag)
+zeigt den kompletten Namen und den Dateipfad.
+Enthält die PDF einen Output Intent mit CMYK-Profil, steht er zusätzlich
+ganz oben zur Auswahl – ebenso ein DefaultCMYK der Seiten (siehe unten).
+
+DefaultCMYK: Manche PDFs (meist aus InDesign/Illustrator mit eingebetteten
+Profilen) legen in den Seiten-Ressourcen fest, als welches Profil DeviceCMYK
+gilt (/DefaultCMYK, ebenso DefaultRGB/DefaultGray). Das wirkt wie ein Output
+Intent, nur je Seite. Ghostscript – und damit ProofView – rendert DeviceCMYK auf
+diesen Seiten mit diesem Profil, wie die PDF-Norm es vorschreibt. Der Preflight
+meldet es unter „Farben“ („S. n: DefaultCMYK = …“): Warnung, wenn kein Output
+Intent da ist oder er ein anderes Profil nennt, sonst Info. Ein RIP beachtet
+DefaultCMYK je nach Einstellung oder rechnet mit seinem eigenen Eingangsprofil.
+
+DRUCKEN WIE IM RIP (PrintFactory)
+Damit ProofView zeigt, wie die Datei auf deinem Drucker herauskommt, unter
+Einstellungen → Farbe den Ordner mit den PMM-Dateien eintragen. ProofView liest
+das Druckerprofil direkt aus jeder PMM; sie erscheinen ganz oben im Profil-Menü
+mit [PMM]. Dann wird wie im RIP gerechnet:
+  - DeviceCMYK laut Einstellung „DeviceCMYK interpretieren als“, sonst aus dem
+    DefaultCMYK der Seite, sonst aus dem Output Intent, sonst ISO Coated v2/
+    FOGRA39 – das ist auch das Referenzprofil für Papiersimulation und
+    Ersatzfarben; die Messwerte nennen Profil und Herkunft
+    („inkl. Papiersimulation … · DefaultCMYK der Datei“),
+  - Bilder, RGB und Spotfarben (Lab) direkt ins Druckerprofil,
+  - auch Mehrkanal-Profile (z. B. CMYK + Orange/Rot/Grün) werden unterstützt.
+Ersetzt PrintFactory Spotfarben aus seiner eigenen Farbbibliothek, nimmt
+ProofView dieselben Bibliotheken (siehe „Spotfarben-Bibliotheken“).
+
+Rendering Intents (Einstellungen → Farbe) – vier getrennte Werte wie in
+PrintFactory unter Preferences → Color:
+             Bild           Vektor / Text
+  RGB        z. B. perzeptiv  z. B. relativ
+  CMYK       z. B. absolut    z. B. absolut
+Grau, Lab und Spotfarben folgen „CMYK Vektor“. Der Rendering Intent, der in der
+PDF selbst steht, wird nicht ausgewertet.
+Grau-Profil (Bild und Vektor getrennt, Zeile „Grau-Profil“ unter den Intents): wie
+Photoshop → Farbeinstellungen → Grau – Dot Gain 10/15/20/25/30 % oder Gray Gamma 1.8/2.2
+für Graustufen ohne eigenes Profil (DeviceGray). Dot Gain: Tonwertzuwachs bei 50 % (50 %
+wird z. B. mit 20 % gedruckt wie 70 %), Gray Gamma: wie ein RGB-Graukanal.
+„Ghostscript-Standard“ = wie bisher: im CMYK-Modus wird Grau als reines K gedruckt, im
+Druckermodus etwa wie Gamma 2.2. Mit einem Grau-Profil rechnet Grau farbverbindlich
+(im CMYK-Modus dann auch mit C, M, Y). Graustufen mit eingebettetem Profil behalten ihr
+Profil.
+  Perzeptiv     Große Farbräume (Adobe RGB, Display P3, ProPhoto) werden über die
+                Perceptual-Tabelle des Druckerprofils in den Druckerfarbraum
+                komprimiert – weiche Verläufe statt Abrisse. (Zwischen Matrix-
+                Profilen wie Adobe RGB → ProPhoto gibt es keine Kompression; sie
+                steckt allein in der Tabelle des Druckerprofils.)
+  Relativ       Farbmetrisch, Papierweiß der Quelle wird zum Medienweiß, Farben
+                außerhalb werden auf den Rand geschnitten.
+  Absolut       = Proofing wie in PrintFactory: zusätzlich wird der Papierton der
+                Quelle (Referenzprofil, z. B. ISO Coated v2) mit Tinte simuliert –
+                nur wo das Referenzpapier dunkler oder bunter ist als das Medium
+                (Medienweiß aus der PMM). Ist das Medium dunkler, wird auf das
+                Medienweiß begrenzt (rechnet dann wie Relativ). Wird Papierton
+                gedruckt, steht in den Messwerten „inkl. Papiersimulation …“.
+Unterscheiden sich die Intents, rendert ProofView einen zusätzlichen Durchgang,
+der die Objektarten findet (RGB-Bild, RGB-Vektor, CMYK-Bild, Rest), und – wenn
+CMYK-Bilder einen anderen Intent haben oder im CMYK-Modus – je Intent einen
+weiteren Durchgang. Bildschirm, „Tinte laut PMM“ und Farbauftrag nehmen je Stelle
+den Intent ihrer Objektart; die Messwerte nennen Objektart und Intent, die
+Statuszeile alle vier Intents. Im CMYK-Modus wirken die CMYK-Intents nur, wenn
+„DeviceCMYK interpretieren als“ ein eigenes Profil hat.
+Beim ersten Start von 2.1.5: „Proofing“ wird zu CMYK Bild/Vektor absolut, RGB
+Bild/Vektor übernehmen den bisherigen Wert von „RGB → Ausgabe“.
+
+Zum Nachstellen in PrintFactory Layout (Fall Adobe RGB/P3 perzeptiv, CMYK absolut):
+kein Referenzprofil (Normalized printing aus – sonst werden eingebettete Profile
+ignoriert), Preferences → Color: RGB Image Perceptual, CMYK Image/Vector mit ISO
+Coated v2 und Absolute Colorimetric, eingebettete Profile verwenden. Der Preflight
+meldet Bilder mit großem RGB-Farbraum unter „Farben“.
+
+BILDER (JPG, PNG, TIFF)
+-----------------------
+ProofView öffnet auch Bilddateien: JPG, PNG und flache TIFFs (über „Öffnen …“,
+Ziehen ins Fenster, „Zuletzt geöffnet“ oder „Öffnen mit“ im Explorer, wenn beim
+Setup angehakt). Mehrere Bilder auf einmal (Mehrfachauswahl im Öffnen-Dialog
+oder mehrere Dateien ins Fenster ziehen) werden wie Seiten geblättert
+(Bild ↑/↓, ◀ ▶). Intern wird jedes Bild in eine PDF verpackt – Softproof,
+Druckermodus (PMM), Messwerte, Farbauftrag, Außerhalb Farbraum, Auszüge und
+der Vergleich funktionieren wie bei PDFs. Die Originale bleiben unverändert.
+  Ausgabegröße   Standard: Pixelmaß bei 120 ppi (Einstellungen → Prüfung →
+                 „Bilder: Ausgabeauflösung“). Die Schaltfläche neben „Ansicht“
+                 zeigt z. B. „127,0 × 84,7 cm · 120 ppi“; Klick öffnet Breite,
+                 Höhe oder Auflösung (Seitenverhältnis fest, optional für alle
+                 Bilder). Maße, Messrechteck und Prüfung beziehen sich darauf.
+  Farbe          Eingebettetes ICC-Profil wird verwendet. RGB ohne Profil gilt
+                 als sRGB (Hinweis im Preflight), CMYK ohne Profil als DeviceCMYK
+                 (CMYK-Modus unverändert, Druckermodus über das Referenzprofil).
+                 Photoshop-CMYK-JPGs (invertiert gespeichert) werden erkannt.
+  Preflight      Je Bild: Pixelmaß, Ausgabegröße, Farbraum und Profil, Bittiefe,
+                 Auflösungsangabe der Datei; effektive Auflösung gegen die
+                 Grenzwerte unter Einstellungen → Prüfung; Transparenz,
+                 Photoshop-Ebenen in TIFFs (gezeigt wird das Composite), mehrere
+                 Seiten in einer TIFF (nur die erste), EXIF-Drehung; Farbauftrag.
+                 PDF-Prüfungen (Schriften, Beschnitt …) entfallen.
+  Grenzen        16-Bit-Bilder werden mit 8 Bit angezeigt und gemessen. Markiert
+                 man im Explorer mehrere Bilder und wählt „Öffnen mit“, startet
+                 Windows je Bild ein eigenes Fenster – für mehrere Bilder in einem
+                 Fenster den Öffnen-Dialog oder Ziehen benutzen.
+
+VERGLEICH (ZWEI SEITEN IN EINEM FENSTER)
+----------------------------------------
+Zum Vergleich einer Datei mit zwei Profilen – oder zweier Dateien – teilt ProofView
+die Ansicht in zwei Seiten (wie der Vergleich in PageView):
+  Vergleichssymbol    (zwei Seiten, in der Werkzeugleiste neben dem Drehen) Klick:
+                      rechts dieselbe Datei. Pfeil: „Diese Datei rechts“, „Andere Datei
+                      rechts …“, „Vergleich beenden“ (auch im Datei-Menü).
+  Aktive Seite        Klick in eine Seite macht sie aktiv („● aktiv“ in der Kopfzeile
+                      über der Seite, blaue Linie). Werkzeugleiste, Profil, Ansicht,
+                      Papierweiß, Überdrucken, Spotfarben, Öffnen, Tastenkürzel und
+                      der Preflight gelten dann für diese Seite. Ein Profilwechsel wirkt
+                      nur auf die aktive Seite.
+  Kette (Synchron)    Zoom, Ausschnitt, Seite, Drehung, Mauszeiger und Messpunkt beider
+                      Seiten abgleichen (beim Start des Vergleichs an). Pfeil:
+                      „Ansichtsmodus mitkoppeln“ (Softproof, Farbauftrag, Auszug …).
+  Messwerte           eine Leiste rechts: Werte der Seite unter dem Mauszeiger (bzw. mit
+                      dem gesetzten Messpunkt), oben steht A/B mit Datei und Profil. Der
+                      Mauszeiger erscheint in der anderen Seite als blaues Kreuz.
+  Esc                 beendet den Vergleich (wenn keine Auswahl, kein Messpunkt und kein
+                      Werkzeug aktiv ist) – zurück zur Einzelansicht.
+Jede Seite hat ihre Kopfzeile (A/B, Datei, Profil) und ihre Statuszeile direkt
+darunter – beide Statuszeilen liegen auf einer Linie. Ausgerichtet wird am Endformat (TrimBox): Dateien mit
+unterschiedlichem Beschnitt liegen deckungsgleich. Einstellungen (Strg+,) gelten für
+beide Seiten. Die Kopplung zweier Programmfenster (bis 2.0.23) entfällt.
+
+SPOTFARBEN-BIBLIOTHEKEN
+-------------------------
+Unter Einstellungen → Spotfarben steht der Ordner mit den Farbbibliotheken
+(.cxf, auch .csv mit Name;L;a;b). Bibliotheken, die nur Spektren enthalten (die
+Folienbibliotheken Oracal, 3M, Avery, Arlon …), werden ebenfalls gelesen: Lab
+wird aus dem Spektrum berechnet (D50, 2°, ASTM E308) – in der Liste mit
+„Lab aus Spektren“ gekennzeichnet. „Automatisch“ nimmt
+C:\Users\Public\PrintFactory\Libraries, wenn es den Ordner gibt. Alle
+Bibliotheken darin (auch in Unterordnern) erscheinen in der Liste mit Titel
+und Anzahl der Farben:
+  - Häkchen = Bibliothek verwenden.
+  - Reihenfolge per Ziehen: Kommt ein Name in mehreren Bibliotheken vor
+    (z. B. M0 und M1), gilt die oberste.
+  - „Bibliothekswert verwenden“: „Immer“ (Standard, wie PrintFactory) ersetzt
+    jede gefundene Spotfarbe; „Nur ohne Lab-Wert in der PDF“ ersetzt nur
+    Spotfarben, die in der Datei als CMYK/RGB definiert sind.
+Gefundene Spotfarben werden mit dem Lab-Wert der Bibliothek angezeigt
+(Softproof, Auszüge, Messwerte, Druckermodus). Der Name wird ohne Rücksicht
+auf Groß-/Kleinschreibung und doppelte Leerzeichen verglichen. Die Bibliotheken
+werden beim Start und nach dem Schließen der Einstellungen neu eingelesen.
+
+Ähnliche Namen: Steht ein Name nicht exakt in der Bibliothek, ordnet ProofView
+abgekürzte PANTONE-Namen trotzdem zu („PANT 2955 C“, „PMS 2955C“, „P 2955 C“,
+„2955 C“ → PANTONE 2955 C). Das gilt nur für die Anzeige – der Preflight warnt,
+weil ein RIP solche Namen meist nicht erkennt und die Alternativfarbe druckt.
+Abschaltbar unter Einstellungen → Spotfarben.
+
+Schalter „Spotfarben: Bibliothek / PDF“ (Farbfächer in der Werkzeugleiste):
+  an   Spotfarben mit Bibliothekstreffer mit dem Bibliothekswert,
+  aus  alle Spotfarben mit der Alternativfarbe aus der PDF – so druckt ein
+       RIP, der den Namen in keiner Bibliothek findet.
+Wirkt sofort auf Softproof, Auszüge und Messwerte. In den Messwerten steht
+hinter einer Spotfarbe „· Bibliothek“ bzw. „· Bibliothek (ähnlicher Name)“.
+Steht der Schalter auf „PDF“, zeigen die Messwerte unter jeder Spotfarbe die
+Ersatzfarbe an dieser Stelle (der Fall „RIP kennt den Namen nicht“):
+  ↳ Ersatz CMYK   Werte aus der Tint-Transformation; darunter, über welches
+                  Profil sie gedruckt werden (DefaultCMYK der Seite, sonst
+                  Output Intent, sonst ISO Coated v2
+                  mit Hinweis „kein Output Intent – angenommen“; im CMYK-Modus
+                  ohne eigenes DeviceCMYK-Profil direkt im Ausgabeprofil).
+  ↳ Ersatz Lab/RGB/Grau   Farbraum und Werte; im CMYK-Modus zusätzlich die
+                  CMYK-Werte, die das Ausgabeprofil daraus macht, im
+                  Druckermodus der Hinweis „direkt ins Druckerprofil“.
+  Mischung        Stehen mehrere Spotfarben einer DeviceN-Mischung an der
+                  Stelle, werden ihre CMYK-Ersatzwerte in einer Zeile
+                  zusammengefasst (Näherung).
+
+Die Einstellung „Mehrfach definiert“ gilt nur für Spotfarben, die in der PDF
+selbst unterschiedlich definiert sind (eigene Separation im Objekt und
+/Colorants-Eintrag eines DeviceN-Farbraums): Colorants-Eintrag (wie im RIP) oder
+Alternativfarbe des Objekts (wie Acrobat). Ein Bibliothekstreffer hat im Modus
+„Immer“ Vorrang.
+
+Standardprofile (FOGRA39, FOGRA51, PSO …) gibt es kostenlos bei der ECI:
+  https://www.eci.org  → Bereich „Downloads“
+
+Das Monitorprofil wird automatisch aus Windows übernommen. Ohne kalibrierten
+Monitor ist kein Softproof verbindlich.
+
+
+BEDIENUNG
+---------
+Datei               Menü: Öffnen … (Strg+O), Zuletzt geöffnet (bis zu 10),
+                    In PrintFactory Layout öffnen, In PrintFactory Editor öffnen –
+                    übergibt die geöffnete PDF an PrintFactory. Die Programme werden
+                    unter C:\Program Files\PrintFactory gesucht; abweichende Pfade unter
+                    Einstellungen → System. Beim Editor erscheint bei mehrseitigen
+                    PDFs zuerst eine Seitenauswahl (aktuelle Seite, alle Seiten oder
+                    z. B. „1-3, 5“). Eine Teilauswahl wird als Kopie übergeben
+                    (Arbeitsordner, nach 3 Tagen gelöscht) – im Editor mit
+                    „Speichern unter“ sichern; das Original bleibt unverändert.
+                    Letzter Punkt: Einstellungen … (Strg+,)
+?                   ganz rechts in der Werkzeugleiste: Info und Bedienung (F1)
+Strg + Mausrad      Zoom
+Ziehen mit der Maus Verschieben
+Bild ↑ / Bild ↓     Seite wechseln
+← / →               Seite zurück / vor (nicht in Eingabefeldern und Listen)
+↑ / ↓               Bildlauf; am oberen/unteren Rand (oder bei eingepasster Seite) blättern
+Strg + 0 / Strg + 1 Einpassen / Originalgröße (100 % = echte Größe)
+Strg + Rahmen       Lupe: auf den aufgezogenen Bereich zoomen
+Z                   Lupen-Werkzeug ein/aus: Rahmen ziehen = zoomen,
+                    Klick = vergrößern, Alt + Klick = verkleinern, Esc = beenden
+T                   Textmodus ein/aus (Schaltfläche „T“): Ziehen markiert Text,
+                    Doppelklick = Wort, Dreifachklick = Zeile, Strg+A = ganze Seite,
+                    Strg+C kopiert, Esc hebt die Markierung auf bzw. beendet den Modus.
+                    Rechtsklick im Textmodus = Menü (Kopieren, Alles markieren, Text der
+                    Seite kopieren, Textmodus beenden, Seite einpassen); ohne Textmodus
+                    fixiert der Rechtsklick wie gewohnt die Messwerte.
+                    Der Text wird erst beim Markieren gelesen – Anzeige und Blättern
+                    bleiben so schnell wie bisher. Kein Text bei in Pfade umgewandelter
+                    Schrift oder gescannten Seiten.
+Strg+Umschalt+C     Text der ganzen Seite kopieren (auch im Menü „Datei“)
+Strg + L / Strg + R Ansicht um 90° nach links / rechts drehen (auch Schaltflächen −90° / +90°).
+                    Nur die Anzeige – gilt für alle Seiten des Dokuments,
+                    die nächste Datei öffnet wieder ungedreht. Positionen in mm
+                    (Statuszeile und Infofenster) werden so gemessen, wie die
+                    Seite gerade angezeigt wird – ab der links oben sichtbaren
+                    Ecke des Endformats.
+Klick auf Objekt    zeigt die Eigenschaften des Objekts im Infofenster und
+                    markiert die zugehörigen Einträge im Preflight
+                    (erneuter Klick an derselben Stelle = darunterliegendes Objekt).
+                    Reine Konturen (Linien ohne Füllung) werden nur auf der Linie
+                    getroffen; Alt + Klick überspringt Konturen ganz – praktisch,
+                    um Flächen unter Linien und Rahmen zu wählen. Esc hebt die
+                    Auswahl auf (Markierung, Preflight-Auswahl, Infofenster).
+                    Auch Anmerkungen (Kommentare, Freihand-/Polygon-Zeichnungen,
+                    Formularfelder) sind anklickbar: Typ, Farbe, Autor, Druck-Flag,
+                    Position. Sie liegen über dem Seiteninhalt und werden zuerst
+                    getroffen – Linien-Anmerkungen nur auf der Linie.
+A                   Anmerkungen anzeigen: alle → ohne Formularfelder → keine
+                    (nur Anzeige, simuliert die RIP-Einstellung; auch per Link am
+                    Preflight-Eintrag „Kommentare/Anmerkungen vorhanden“). Die
+                    Statuszeile zeigt, was ausgeblendet ist; ausgeblendete
+                    Anmerkungen sind nicht anklickbar. Jede neu geöffnete Datei
+                    startet wieder mit allen Anmerkungen.
+Rechtsklick         fixiert die Messwerte an dieser Stelle (Fadenkreuz); erneuter
+                    Rechtsklick = anderer Punkt, Rechtsklick auf den Punkt oder Esc
+                    = wieder live. Beim Profilwechsel wird der Punkt neu gemessen.
+Strg+Umschalt+Ziehen Messrechteck: Breite (oben) und Höhe (rechts) in mm, Diagonale
+                    in der Statuszeile – wie angezeigt, auch bei gedrehter Ansicht.
+                    Anfang und Ende rasten an Knotenpunkten von Vektorobjekten, an
+                    Bildecken und am Dokumentrahmen ein (Endformat, Beschnitt, MediaBox:
+                    Ecken, Kantenmitten und Kanten) – magentafarbenes Quadrat;
+                    Alt gedrückt = frei messen.
+                    Nachträglich anpassen: an den weißen Anfassern ziehen – Ecken ändern
+                    Breite und Höhe, Kantenmitten nur Breite bzw. nur Höhe; rastet
+                    ebenfalls an Knotenpunkten ein (Kanten richten sich an Knoten in
+                    derselben Achse aus).
+                    Esc blendet es aus.
+F9                  Preflight und Messwerte nach rechts ein-/ausklappen
+                    (auch mit ▸ oben am Preflight bzw. ◂ am rechten Rand)
+Erscheinungsbild    Automatisch (wie Windows), Hell oder Dunkel:
+                    Einstellungen → System
+Statuszeile         Mausposition in mm ab Endformat links oben – wie die
+                    Objektposition im Infofenster (negativ = im Beschnitt)
+ProofView startet immer maximiert; die Versionsnummer steht in der Titelleiste.
+
+Ansicht:
+  Softproof          Druckergebnis mit dem gewählten Profil. Weiß und Lack
+                     (Erkennung am Namen: White/Weiß, Gloss/Varnish/Lack/Primer …)
+                     zeichnen in der Farbdarstellung nichts – wie in PrintFactory
+                     (Deckkraft 0); darunterliegende Farben bleiben sichtbar. Das gilt
+                     auch für „Außerhalb Farbraum“ und die Druckertinte in den
+                     Messwerten. Auszüge, Farbauftrag und Preflight zählen Weiß und
+                     Lack weiter mit. Bereits gezeigte Ansichten werden je Seite
+                     zwischengespeichert – Zurückschalten geht sofort.
+  Umrisse            alle Pfade als Linien auf Weiß (Text in Pfade gewandelt,
+                     Bilder als Rahmen mit Kreuz)
+  Umrisse + Softproof die Umrisse blau über dem Softproof
+  Farbauftrag (TAC)  rot = über dem Grenzwert, gelb = bis 20 % darunter.
+                     Im Druckermodus mit PMM-Profil: echte Tintenmenge nach
+                     Linearisierung, Grenzwert = Total Ink Limit der PMM
+                     (Statuszeile zeigt Maximum und Limit)
+  Außerhalb Farbraum Stellen, die mit dem gewählten Profil nicht erreichbar sind
+                     (Quellfarbe gegen erreichbare Farbe): gelb = ΔE00 3–6,
+                     rot = über 6. Anteil und Maximum stehen in der Statuszeile.
+                     Tiefen, die nur dunkler als das Druckerschwarz sind, zählen nicht.
+  Auszug …           Einzelne Druckfarben inkl. Spotfarben. C/M/Y/K als Farbton auf
+                     Weiß. Spotfarben: Motiv abgeblasst in Grau (wie „Außerhalb
+                     Farbraum“), darüber die Spotfarbe in ihrer Farbe wie gedruckt
+                     (Vollton wie im Softproof, Tonwerte als Mischung mit dem Papier),
+                     ab etwa 25 % Deckung voll deckend, darunter weich eingeblendet.
+                     Weiß erscheint türkis, Lack (Gloss, Varnish …) rosa.
+                     Schnitt-/Stanzkonturen (CutContour, Thru-cut, Stanze …): die
+                     Kontur als kräftige magenta Linie über dem grauen Motiv, doppelte
+                     Konturen rot – wie in der Umrissansicht.
+  Auszug Spotfarben  Alle Spotfarben der Seite gemeinsam auf dem grauen Motiv;
+                     Überlagerungen wie Druckfarben übereinander (multipliziert).
+                     Anklicken: im Auszug nur Objekte, die in dieser Farbe drucken; in
+                     „Umrisse“ nur auf Linien und Bildrahmen; Objekte auf ausgeblendeten
+                     Ebenen nie.
+
+„Überdrucken simulieren“ (Symbol mit zwei überlappenden Rechtecken, rechts neben
+Papierweiß): Der Zustand gilt je Modus – im CMYK-Modus standardmäßig an (wie im
+Druck), im Druckermodus standardmäßig aus (Ghostscript rechnet Überdrucken dort nur
+über CMYK, Spotfarben würden stumpfer). Aus = zeigt, was ohne Überdrucken
+passieren würde (z. B. Weiß, Lack oder Schwarz auf Farbe). Messwerte, Auszüge und
+Farbauftrag bleiben immer wie im Druck. Die Statuszeile zeigt „ohne Überdrucken“.
+
+„Papierweiß simulieren“ (Blatt-Symbol ganz rechts in der Werkzeugleiste oder
+Einstellungen → Farbe; in der Statuszeile angezeigt)
+= absolut farbmetrisch (Papierton und Tiefe des
+Druckschwarz werden simuliert). Aus = relativ farbmetrisch mit Tiefenkompensierung.
+
+„Medium“ (Bogen-Symbol mit Schachbrett neben dem Blatt-Symbol): Weiß (Papierweiß des
+Profils, wie bisher), Farbiges Medium (Farbe über „Farbe des Mediums wählen …“, z. B.
+Kraftpapier oder farbige Folie) oder Transparent (Klarfolie, Schachbrett). Nur
+Darstellung im Softproof (auch unter „Umrisse + Softproof“): Stellen ohne Tinte zeigen
+das Medium, Tinte lasiert darüber (multipliziert, bezogen auf das Papierweiß des
+Softproofs), Weiß-Spotfarben decken das Medium ab, Lack bleibt durchsichtig. Das ist
+eine Näherung – genau wird es nur mit einer PMM, die auf diesem Medium gemessen ist.
+Messwerte, Farbauftrag, Auszüge und Farbraum-Warnung bleiben unverändert. Gilt im
+Vergleich für beide Seiten.
+
+Messwerte: Unter dem Mauszeiger werden die Farbwerte aller Auszüge und der
+Gesamtfarbauftrag angezeigt (wie ein Densitometer in der Ausgabevorschau).
+Im Druckermodus steht darüber zusätzlich die Aufteilung der Farbe an dieser
+Stelle auf die Druckertinten (z. B. C, M, Y, K, Orange, Rot):
+- Profil aus einer PMM: „Drucker – Tinte laut PMM“ = echte Tintenmenge nach der
+  Linearisierung der PMM (Light-Tinten zur jeweiligen Farbe addiert), Gesamt mit
+  dem Total Ink Limit der PMM („133 % von 180 %“, rot bei Überschreitung).
+  Jede Tinte steht in einer eigenen Zeile, Light-Tinten getrennt – Namen und Reihenfolge
+  wie in „Inspect Job“ (z. B. Cyan, Light Cyan, Magenta, Light Magenta …). Gerechnet wird ohne Tiefenkompensierung (wie im RIP) und mit 16 Bit; abgeglichen
+  mit „Inspect Job“: mittlere Töne praktisch gleich, tiefe Schatten wenige % Abweichung.
+  Spotfarben separiert PrintFactory mit einer eigenen Rezeptur (Spot-Engine, nicht
+  über das Profil) – liegt an der Messstelle eine Spotfarbe, steht ein Hinweis da.
+- einzelnes ICC-Profil: „Drucker laut Profil“ = Kanalwerte der Separation, ohne
+  Linearisierung und Tintenlimit.
+Die CMYK-Werte darunter beziehen sich auf das Referenzprofil.
+Spotfarben mit 0 % an der Messstelle werden zusammengefasst ausgeblendet.
+Steht in der Datei an der Messstelle keine Farbe (alle Auszüge unter 0,5 %), ergibt
+sich dort 0 % – wie im RIP, der auf Papier keine Tinte setzt. Helle Töne werden
+stufenlos laut Profil aufgeteilt. An Kanten können Auszüge und Farbanzeige um ein
+Pixel abweichen – zuverlässige Werte in gleichmäßigen Flächen messen.
+
+In beiden Umriss-Ansichten werden Konturen in Spotfarbe hervorgehoben:
+  magenta  Schneide-, Stanz-, Rill- und Falzkonturen (Name enthält z. B. Cut,
+           Contour, Kontur, Stanz, Thru, Kiss, Rill, Perf, Falz …)
+  türkis   Weiß und Lack (Name enthält z. B. White, Weiß, Varnish, Lack, Gloss,
+           Primer – auch Roland RDG_WHITE / RDG_GLOSS / RDG_PRIMER)
+  orange   andere Pfade in Spotfarbe
+  rot      Konturen gleicher Spotfarbe, die übereinanderliegen (doppelter
+           Pfad oder gemeinsame Kante zweier Formen = doppeltes Schneiden)
+Die Farblegende dazu steht unten in der Statusleiste.
+Ein Klick auf eine Linie zeigt Kontur, Farbe, Linienstärke und Pfadlänge.
+Die Umrisse einer Seite werden beim ersten Anzeigen berechnet (ca. 1–3 s).
+
+Preflight: Ein Klick auf einen Eintrag springt zur Seite und markiert die
+betroffenen Objekte rot – bei Schriften alle Textzeilen in dieser Schrift.
+Gehört der Eintrag zu genau einem Objekt, stehen darunter dessen vollständige
+Objekt-Infos. Bei mehreren Objekten werden alle markiert und gezählt; ein
+Klick auf eine Markierung zeigt die Details. „Bericht speichern“ erzeugt einen HTML-Bericht
+mit Vorschaubildern, den man auch an Kunden schicken kann.
+
+
+OBJEKT-INFOS (Klick auf ein Objekt)
+------------------------------------
+Alle Objekte  Position und Größe (mm, ab Endformat links oben), Überdrucken
+              für Fläche/Kontur mit Überdruckmodus, Transparenz, Ebene
+Flächen/Linien Originalfarbwerte aus der Datei (CMYK %, Spotfarbe + Tonwert,
+              RGB, Lab) – die Messwerte zeigen dagegen das umgerechnete Ergebnis;
+              Linienstärke in mm
+Text          Schrift, Größe in pt, Versalhöhe in mm, Farbe, Darstellung
+              (normal, nur Kontur, unsichtbar …)
+Bilder        Pixel, platzierte Größe, effektive Auflösung, Lage (gedreht,
+              gespiegelt, geschert, verzerrt), Beschnitt, Farbraum, Spotfarben
+              im Bild (z. B. Duplex), Kompression und Datenmenge, Transparenz,
+              Mehrfachverwendung
+In Pfade gewandelter Text ist für ProofView eine normale Vektorfläche und wird
+deshalb als „Fläche“ angezeigt.
+
+
+GEPRÜFT WIRD
+------------
+Dokument   Dateipfad, PDF-Version, PDF/X-Kennung, Output Intent, Verschlüsselung,
+           Ebenen (inkl. ausgeblendeter), Kommentare/Anmerkungen (Klick auf den
+           Eintrag markiert alle Anmerkungen der Seite; Formularfelder werden
+           eigens genannt, weil ihr Hintergrund Inhalt verdecken kann)
+           Fehlende Ressourcen: Der Inhalt verweist auf Grafikzustände, Bilder,
+           Schriften oder Verläufe, die in der Datei fehlen (z. B. „G4294967295“) –
+           Acrobat überspringt das, manche RIPs brechen ab oder lassen Inhalt weg
+Format     Endformat (TrimBox) und ganzes Seitenformat (MediaBox) im Titel, alle Boxen
+           (Media-, Crop-, Bleed-, Trim-, ArtBox) mit Größe und Abstand zur MediaBox in den
+           Details, fehlende TrimBox, Beschnitt je Seite.
+           Randabfallend ohne Beschnitt: Flächen/Bilder, die bis an das Endformat
+           reichen, aber nicht den Mindestbeschnitt hinein (Warnung, Objekte
+           markiert; ein anderes Objekt mit vollem Beschnitt darunter/darüber
+           entschärft). Hinweis bei Flächen, die 0,2–1 mm vor der Schnittkante
+           enden (Blitzer-Gefahr). „Kein Beschnitt“ ist nur noch eine Info, wenn
+           nichts an das Endformat reicht (Motiv mit Rand); sonst ein Fehler mit
+           Hinweis, wenn um das Endformat Platz in der MediaBox wäre.
+Bilder     effektive Auflösung im platzierten Maßstab, Farbraum, Bittiefe
+Schriften  eingebettet / nicht eingebettet, Teilmengen, Type-3-Schriften,
+           nicht normgerecht eingebettete Schriften (z. B. PrintFactory-
+           Certify-Reports – werden für die Anzeige automatisch korrigiert)
+Farben     RGB-Objekte und -Bilder (je Seite und Farbraum zusammengefasst; mit
+           CMYK-Offsetprofil als Warnung, mit Druckerprofil nur als Info –
+           der RIP rechnet RGB direkt ins Druckerprofil), Lab, Spotfarben,
+           Spotfarben mit Alternativfarbe aus der PDF (Farbraum, Werte und
+           daraus berechnetes Lab – ohne Output Intent mit Hinweis, dass die
+           CMYK-Werte keiner Druckbedingung zugeordnet sind), Bibliothekswert,
+           Warnung bei stark abweichender Alternativfarbe (ΔE00 > 10) und bei
+           Namen, die eine Bibliothek vermutlich nicht erkennt (Leerzeichen am
+           Anfang/Ende, doppelte Leerzeichen, abgekürztes PANT/PMS, PANTONE
+           ohne Endung C/U/… bzw. ohne Stufe; bei ähnlicher Zuordnung mit
+           Hinweis, dass der RIP vermutlich die Alternativfarbe druckt),
+           Weiß überdruckend, Haarlinien, Transparenzen, doppelte Konturen in Spotfarbe
+           (bei Schneide-/Stanz-/Rillkonturen als Fehler), Weiß/Lack in
+           Spotfarbe ohne Überdrucken über anderem Inhalt (spart die Farben
+           darunter aus), schwarze Flächen (K100 oder Tiefschwarz) auf
+           Überdrucken über anderem Inhalt: Der Untergrund addiert sich zum
+           Farbauftrag – sichtbarer Absatz in der schwarzen Fläche. Gemeldet nur
+           für Flächen (kein Text, keine Linien) ab einer Mindestgröße und nur,
+           wenn darunter wirklich Inhalt liegt; das Rendering zeigt den
+           Farbauftrag in der Fläche (z. B. 100 % … 300 %). Ändert der Untergrund
+           nichts (Tiefschwarz mit allen vier Farben), bleibt nur eine Info.
+           Grenzwerte (K ab, Fläche ab, Breite/Höhe ab) unter Einstellungen → Prüfung.
+Farbauftrag Maximum und Fläche über dem Grenzwert (aus dem Rendering).
+           Mit einem CMYK-Offsetprofil als Warnung; mit einem Druckerprofil
+           (PMM, Mehrkanal- oder RGB-Druckerprofil) nur als Info, weil der RIP
+           den Tintenauftrag über die Tintenlimits der PMM regelt.
+
+Grenzwerte lassen sich unter Einstellungen → Prüfung anpassen.
+
+
+SO FUNKTIONIERT ES
+------------------
+Ghostscript rendert jede Seite in CMYK mit dem gewählten Ausgabeprofil
+(inklusive Überdrucken und separaten Spotfarben-Auszügen). LittleCMS
+rechnet dieses CMYK-Bild anschließend auf das Monitorprofil um.
+DeviceCMYK wird standardmäßig als Ausgabeprofil interpretiert, die
+CMYK-Werte der Datei bleiben also unverändert. Das lässt sich unter
+Einstellungen → Farbe umstellen (z. B. „DeviceCMYK ist FOGRA39“, wenn der
+RIP so arbeitet). RGB wird mit dem dort gewählten Rendering Intent umgerechnet.
+
+
+GRENZEN
+-------
+- Ghostscript ist nicht die Adobe PDF Print Engine. In seltenen Fällen
+  (exotische Transparenzen, ungewöhnliche Schriften) kann die Darstellung
+  leicht vom RIP abweichen.
+- Mehrkanal-Druckerprofile werden nur aus PMM-Dateien bzw. als Druckerprofil
+  (Druckermodus) unterstützt.
+- Doppelte Konturen werden nur für Linien in Spotfarbe gesucht, die exakt
+  übereinander liegen (Toleranz ca. 0,1 mm). Konturen in CMYK oder Passer
+  werden nicht geprüft.
+- Spotfarben werden über die Spotfarben-Bibliotheken dargestellt, sonst
+  über ihre Alternativfarbe aus der PDF. In DeviceN-Mischungen (mehrere
+  Farbmittel in einem Farbraum, z. B. Duplex) gilt weiter die Ersatzfunktion
+  der Datei; der Preflight nennt solche Farben. Ist eine Spotfarbe in der Datei
+  mehrfach mit unterschiedlichem Lab-Wert definiert (kommt z. B. bei PDFs aus
+  PrintFactory vor), meldet der Preflight das. Welche Definition für die
+  Anzeige gilt, lässt sich unter Einstellungen → Spotfarben wählen
+  (Standard: Colorants-Eintrag wie im RIP; alternativ die
+  Alternativfarbe des Objekts wie in der Acrobat-Normalansicht).
+- Bei Druckerprofilen (PMM) ist die Überdrucksimulation standardmäßig aus:
+  Ghostscript simuliert Überdrucken nur über CMYK, was Spotfarben auf den
+  CMYK-Farbraum der Datei beschneiden würde. Einschaltbar unter Einstellungen.
+  Ghostscript (bis mindestens 10.08) hat dabei einen Fehler: Freigestellte Bilder
+  (Transparenzmaske) über leerem Papier werden zu Pixelrauschen, wenn die Seite
+  Spotfarben und Überdrucken enthält. ProofView legt deshalb ab 2.1.7 in der
+  Anzeigekopie eine weiße Papierfläche unter die Seite – an der Darstellung
+  ändert sich sonst nichts, die PDF selbst bleibt unverändert.
+- Der Preflight prüft für jede Spotfarbe (Sollwert: Bibliothek, sonst Lab
+  der PDF, sonst aus der Alternativfarbe), ob sie mit dem gewählten Profil
+  erreichbar ist: Lab → Profil → Lab, relativ farbmetrisch (B2A1/A2B1), in
+  Gleitkomma. Bewertung wie im PMM-Analyzer (gemeinsames Modul spot_rating):
+    unter ΔE00 1        im Farbraum
+    bis ΔE00 3          knapp außerhalb, erreichbar bis ΔE x
+    über ΔE00 3         außerhalb des Farbraums
+  In den Details stehen die erreichten Lab-Werte und die CMYK- bzw.
+  Tintenwerte (bei PMM inkl. Linearisierung), mit denen das Profil die Farbe
+  erzeugt.
+- Der Farbauftrag wird in der Vorschauauflösung gemessen; sehr feine Details
+  werden dabei gemittelt. Bei Dateien mit mehr als 50 Seiten werden nur die
+  ersten 50 automatisch gemessen.
+- Haarlinien, Überdrucken und Farbräume werden aus den Inhaltsströmen gelesen.
+  Die Markierungen für Texte sind nur ungefähr.

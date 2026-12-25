@@ -1,0 +1,2 @@
+Hier .icc-Profile ablegen (z. B. Materialprofile aus PrintFactory oder FOGRA39/51).
+Sie erscheinen in ProofView automatisch im Profil-Menue.

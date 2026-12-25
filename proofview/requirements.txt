@@ -1,0 +1,6 @@
+PySide6>=6.8
+pymupdf>=1.24,<1.29
+pikepdf>=8.0
+pillow>=10.0
+numpy>=1.26
+fonttools>=4.40

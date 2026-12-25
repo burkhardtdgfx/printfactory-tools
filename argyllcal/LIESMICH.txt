@@ -1,0 +1,80 @@
+﻿ArgyllCal 2.1.0
+===============
+
+Bildschirme kalibrieren und profilieren mit ArgyllCMS - ohne DisplayCAL.
+Gedacht für Rechner, auf denen DisplayCAL mit "AttachConsole ... Unzulässige
+Funktion" abbricht (z. B. Windows-Build 26300). Gleiche Optik wie PMM-Analyzer,
+ProofView und PageView (pf_style).
+
+Voraussetzungen
+---------------
+- ArgyllCMS (z. B. C:\Program Files\Argyll_V3.5.0) mit Argyll-USB-Treiber
+  für das i1Pro 2 (usb\ArgyllCMS_install_USB.exe). Colorimeter wie das
+  Calibrite Display Pro HL brauchen keinen Treiber.
+- Windows 10/11
+
+Bauen und installieren
+----------------------
+build.bat doppelklicken. Legt eine Python-Umgebung an, erzeugt
+dist\ArgyllCal\ArgyllCal.exe und das Setup
+dist\ArgyllCal_Setup_2.1.0.exe (Inno Setup wird bei Bedarf installiert).
+Ohne Build:  py -3 -m pip install PySide6  und  py run.py
+
+Bedienung
+---------
+Links die Einstellungen, rechts Ablauf und Protokoll.
+- Name: neue Messung ("Neu") oder vorhandene Messung aus der Liste.
+  Darunter steht, welche Dateien es zu diesem Namen schon gibt.
+- Anzeige und Messgerät werden beim Start über "dispcal -?" ermittelt
+  (Klartext statt Nummern). Nach dem Anstecken des Messgeräts: ↻.
+- Ablauf: Haken setzen oder Vorauswahl "Alle" / "Ab Profil" / "Nur installieren".
+  Sind die Schritte 1–3 abgewählt, wird die neueste Messung mit Messdaten gewählt.
+- Start (F5). Kalibrieren und Messen öffnen ein Konsolenfenster: dort das
+  Messgerät auf die Kachel bzw. das Messfeld setzen und mit einer Taste
+  bestätigen. Die übrigen Schritte laufen ohne Fenster, ihre Ausgabe steht im
+  Protokoll. Beim Messen zeigt die Ablaufliste die Restzeit.
+
+Schritte
+--------
+1  dispcal    Kalibrierung (Weißpunkt, Tonwertkurve), ohne Monitorjustage -> NAME.cal
+2  targen     Messfelder erzeugen                                       -> NAME.ti1
+3  dispread   Messfelder messen, mit Kalibrierung                       -> NAME.ti3
+4  colprof    ICC-Profil mit eingebetteter Kalibrierung                 -> NAME.icm
+              "XYZ-LUT + Matrix" (empfohlen): LUT- und Matrixprofil aus
+              denselben Messdaten, die Matrix-/TRC-Tags kommen ins LUT-Profil
+              (wie DisplayCAL). Reine LUT-Profile zeigt Windows nicht an.
+              NAME_matrix.icm bleibt als reines Matrixprofil erhalten.
+5  profcheck  Profil gegen die Messdaten, ΔE00 Mittel / Maximum
+6  Installieren  InstallColorProfile (Administratorabfrage), der Anzeige als
+              Standard zuordnen (Windows-11-API und WCS), Kalibrierung laden
+              (dispwin). "dispwin -I" wird nicht verwendet - es scheitert auf
+              Windows-Build 26300 auch als Administrator.
+
+Während des Ablaufs verhindert das Programm Standby und Bildschirmabschaltung.
+
+Dateien
+-------
+- Ausgabeordner (Standard C:\Monitorprofile): .cal .ti1 .ti3 .icm, NAME_log.txt
+- Einstellungen: %APPDATA%\ArgyllCal\settings.json
+  (beim ersten Start werden die Einstellungen von ArgyllKalibrator übernommen)
+
+Änderungen
+----------
+2.1.0  Umbenannt von ArgyllKalibrator in ArgyllCal (Programm, Setup,
+       Einstellungsordner). Neues Icon: Monitor mit 3D-Gamutkörper wie in
+       ProofView/PMM-Analyzer und Messgerät am Kabel. Das Setup ersetzt eine
+       vorhandene ArgyllKalibrator-Installation (Ordner, Startmenü, Desktop).
+2.0.1  Profilprüfung zeigt ΔE00 auch beim Ausgabeformat von Argyll 3.5
+       ("errors(CIEDE2000): max. = …, avg. = …"); Fortschrittszeilen von
+       targen/colprof (Prozent, Sternchen) nicht mehr im Protokoll; Restzeit
+       mit 3,4 s je Feld (gemessen am OmniBook); build.bat wiederholt die
+       Setup-Erzeugung bis zu 3x (Fehler 110 durch Virenscanner/OneDrive).
+2.0.0  Neu in Python/PySide6 im Stil von PMM-Analyzer/ProofView/PageView
+       (ersetzt die PowerShell-Version 1.2). Anzeige und Messgerät im Klartext,
+       Ablaufliste mit Status, Ergebnis und Restzeit, Ausgabe von targen,
+       colprof, profcheck und dispwin direkt im Protokoll, Profilprüfung als
+       ΔE00 in der Übersicht, Prüfung fehlender Dateien vor dem Start,
+       Warnung bei laufendem DisplayCAL, Design hell/dunkel, Setup.
+1.2    PowerShell: XYZ-LUT + Matrix, InstallColorProfile, Namensliste.
+1.1    PowerShell: Installation über die Windows-Farbverwaltung.
+1.0    PowerShell: erste Version.
