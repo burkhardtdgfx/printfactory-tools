@@ -11,6 +11,8 @@ Privates Repository für die eigenen Werkzeuge. Jeder Ordner ist ein eigenes Pro
 | `argyllcal/` | ArgyllCal – Monitorkalibrierung mit ArgyllCMS |
 | `spotpalette/` | SpotPalette – Farbpaletten in CorelDRAW-Volltonpaletten umwandeln |
 
-Versionen: je Programm ein Tag `<programm>-<version>` (z. B. `primeview-1.16.31`), gesetzt erst nach Freigabe.
+Versionen: freigegebene Stände stehen in `VERSIONEN.md` (Programm, Version, Commit). Jeder freigegebene Stand ist ein
+eigener Commit mit der Nachricht `<Programm> <Version> freigegeben`. Git-Tags lassen sich aus den Claude-Sitzungen nicht
+anlegen; bei Bedarf auf github.com unter Releases setzen.
 Gemeinsame Module (`pf_style.py`, `spotlib.py`, `spot_rating.py`) immer in allen Ordnern gleich ändern.
 Versionshistorie und Regeln: `claude/VERSIONS.md` im claude.ai-Projekt „Printfactory RIP Software“.
