@@ -1,0 +1,69 @@
+﻿PMM-Analyzer 2.8.1 – PrintFactory-PMM-Dateien auswerten und vergleichen
+======================================================================
+
+PMM-Analyzer liest PMM-Dateien (Print Media Mode) von PrintFactory und zeigt Linearisierung,
+Sättigungspunkte, Ink clip, Tintenlimit, Profil-Varianten, Gamut (3D) und Tonwertkurven.
+Zwei Dateien lassen sich vergleichen (A/B). Zusätzlich werden PrintFactory-Certify-Reports
+(PDF) ausgewertet. Die Dateien werden nie verändert.
+
+
+INSTALLATION
+------------
+1. ZIP-Datei vor dem Entpacken freigeben: Rechtsklick → Eigenschaften → „Zulassen“
+   anhaken (sonst blockiert Windows / Smart App Control die build.bat).
+2. Python 3.12 oder 3.13 installieren (https://www.python.org/downloads/), beim Setup
+   „Add python.exe to PATH“ anhaken. Python wird nur zum Bauen gebraucht.
+3. Entpacken, build.bat doppelklicken. Beim ersten Mal werden die Pakete geladen
+   (einige Minuten) und Inno Setup wird über winget installiert.
+4. Am Ende entsteht dist\PMM-Analyzer_Setup_2.8.1.exe – damit installieren (auch auf anderen
+   Rechnern, dort ohne Python). Optional: „Öffnen mit“ für .pmm-Dateien eintragen.
+   Windows warnt evtl. („Der Computer wurde durch Windows geschützt“), weil das Setup nicht
+   signiert ist: „Weitere Informationen“ → „Trotzdem ausführen“.
+
+
+BEDIENUNG
+---------
+Datei laden         Datei ▾ → Öffnen (Strg+O) oder PMM ins Fenster ziehen.
+                    1 Datei = Einzelanalyse, 2 Dateien = Vergleich A/B.
+Ansichten           Ausgabe (Strg+1) · 3D-Gamut (Strg+2) · Linearisierung (Strg+3) ·
+                    Zertifizierung (Strg+4)
+3D-Gamut           Kleineres Profil farbig und beleuchtet, größeres als graue Schale; Seitenleiste:
+                    „Darstellung der Hülle“ (glatt aus Geräteflächen oder konvexe Hülle wie bis 2.7)
+Referenz            ISO Coated v2, sRGB, AdobeRGB, Display P3 oder eigene ICC-Datei
+Report              Datei ▾ → Report speichern unter … (Strg+S): HTML mit Tabellen und Diagrammen
+
+CERTIFY-REPORT (Ansicht Zertifizierung)
+  Datei ▾ → Certify-Report hinzufügen … (Strg+Umschalt+C) oder die PDF ins Fenster ziehen.
+  Die Zuordnung zu A oder B erfolgt über Medium und Modus (Beispiel
+  „OJ_3551GRA > Color - 720x1440 - 16 Pass (10) > Proofing“); passt keine PMM, wird gefragt.
+  Mehrere Reports zu einer PMM (z. B. Proofing und Visual Match): Auswahl oben neben der Auswertung.
+  Oben links: Kopfdaten; oben rechts: die Kennzahlen als einfache Liste (rot = über Toleranz).
+  Unten: Feldtabelle (sortieren per Klick auf den Spaltenkopf, Filter oben neben der Auswertung);
+  die gewählte Zeile ist nur mit einer dünnen blauen Linie markiert.
+  Schaltfläche „Diagramm“ über der Tabelle (Strg+D) blendet das Diagramm der Abweichungen
+  als Overlay ein/aus; die Zeile in der Tabelle hebt das Feld im Diagramm hervor.
+  Filter „Alle außer Spotfarben“: ohne Spot-Felder, „Spot maximum“ entfällt, Maximum und
+  Mittelwert werden aus den übrigen Feldern berechnet.
+  Seitenleiste: Einstellungen der Variante aus der PMM (Intent, DeviceLinkType,
+  MulticolorStart – fehlt in alten PMMs = aus –, BlackGeneration, Spot-Schwarzaufbau).
+  Proofing prüft die Spotfarb-Tonwerte gegen echte Referenzwerte, die Produktionsvarianten
+  laut PrintFactory-Support gegen Lab 100/0/0.
+  Grenzen: nur der Inhalt des PDFs; der Farbaufbau aus „Inspect Job“ steht nicht darin.
+
+KOMMANDOZEILE
+  PMM-Analyzer.exe läuft als Fenster. Für die Kommandozeile (pmm_analyzer.py) siehe README.md:
+  python pmm_analyzer.py info datei.pmm --report bericht.html --certify report.pdf
+
+Einstellungen werden unter %APPDATA%\PMM-Analyzer\settings.json gespeichert.
+
+
+SPOTFARBEN: BEWERTUNG (wie in ProofView)
+------------------------------------------
+Für jede Spotfarbe aus dem Certify-Report wird vorhergesagt, welche Farbe das
+Druckprofil für den Referenzwert erzeugt (Lab → Profil → Lab, relativ farbmetrisch).
+ΔE00 zwischen Referenz und Vorhersage:
+  unter 1          im Farbraum
+  bis 3            knapp außerhalb, erreichbar bis ΔE x
+  über 3           außerhalb des Farbraums
+ProofView bewertet mit demselben Modul (spot_rating.py) und kommt bei gleichem Profil
+auf dieselben Werte.

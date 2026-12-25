@@ -1,0 +1,80 @@
+SpotPalette 1.5.2
+=================
+
+Wandelt Farbpaletten in CorelDRAW-Paletten mit Volltonfarben um.
+
+WOZU
+CorelDRAW schreibt Volltonfarben beim PDF-Export als Spotfarbe (Separation) mit
+ihrem Namen ins PDF. Der RIP (z. B. PrintFactory) kann sie dann über seine
+Spotfarben-Bibliothek zuordnen. Benannte Prozessfarben (z. B. aus einer normalen
+RAL-Palette) verlieren den Namen beim Export.
+
+EINGABE
+- Adobe Swatch Exchange (.ase) – Farbfächer von Folienherstellern u. Ä.
+  Farbmodelle Lab, CMYK, RGB, Grau.
+- CorelDRAW-Paletten (.xml) – im Paletten-Editor exportiert.
+- CxF3 (.cxf) – z. B. PrintFactory-Bibliotheken (Lab; bei reinen Spektren
+  wird Lab D50/2° nach ASTM E308 berechnet).
+- CorelDRAW-Paletten (.cpl) – Binärformat ab CorelDRAW 12 (RGB, CMYK, CMY).
+Laden über „Hinzufügen“, „Ordner“ oder per Ziehen und Ablegen ins Fenster.
+
+AUSGABE
+Je Palette eine CorelDRAW-XML-Datei (Standard: neben der Quelldatei, Zusatz „_spot“).
+Werte bleiben im Farbmodell der Quelle (Lab bleibt Lab). Doppelte Farbnamen werden
+durchnummeriert. Option „nach Nummer sortieren“: 1, 2 … 10 statt 1, 10, 2.
+Der Palettenname lässt sich in der Liste per Doppelklick ändern.
+
+MEHRSPRACHIGE COREL-PALETTEN (ab 1.5.1)
+Paletten wie die Standard-CMYK-Palette von CorelDRAW tragen an den Farben nur eine
+Kennung (resid); die Namen stehen in <localization> in bis zu 18 Sprachen. SpotPalette
+ordnet sie zu – Sprache unter „Corel-Sprache“ (Standard Deutsch, sonst Englisch).
+Farben ganz ohne Namen bekommen einen Namen aus den Werten, z. B. „C0 M80 Y40 K0“.
+
+FARBE SUCHEN (ab 1.5.0)
+„Farbe suchen …“ (Strg+F): zu einem Lab-Wert die ähnlichsten Spotfarben (Standard 10,
+ΔE00 oder ΔE76) aus den Spotfarben-Bibliotheken – Ordner und Auswahl wie in ProofView/
+PrimeView, sonst C:\Users\Public\PrintFactory\Libraries – und auf Wunsch aus den
+geladenen Paletten. Lab tippen, einfügen („67,0 / 66,0 / 60,0“) oder aus der Farbliste
+übernehmen; Strg+C kopiert den Namen.
+
+BEZUGSFARBE AUS DER BIBLIOTHEK, FOLIEN UND DRUCKFARBEN (ab 1.5.2)
+„Aus Bibliothek …“ (Strg+B) im Fenster „Farbe suchen“ zeigt alle Spotfarben-Bibliotheken mit
+Suchfeld (z. B. „215“ oder „pantone 485“) und Auswahl einer einzelnen Bibliothek. Die gewählte
+Farbe wird Bezugsfarbe: Zeile „Bezug: Name · Bibliothek“, sie selbst steht nicht in den Treffern.
+Doppelklick auf einen Treffer macht ihn zur neuen Bezugsfarbe (weitersuchen). Eine Änderung an
+L, a oder b hebt den Bezug auf.
+Jede Bibliothek ist eingeordnet als Folie (Oracal, X-Film, Grafitack, MACal, PMF, Avery, 3M …),
+Druckfarbe (PANTONE, HKS, CMYK) oder Sonstige (RAL, RGB, RDG, unbekannte); Bibliotheken nur mit
+Spektren gelten als Folie. Häkchen „Bibliotheken: Folien / Druckfarben / Sonstige“ schränken die
+Suche ein, z. B. zu PANTONE 215 C nur Folien. Einordnung ändern: in „Aus Bibliothek …“ Rechtsklick
+auf die Bibliothek (gilt nur für SpotPalette).
+
+FARBNAMEN ANPASSEN (ab 1.4.0)
+„Namen anpassen …“ über der Farbliste: Text ersetzen/entfernen (z. B. „ MACal“),
+optional als regulärer Ausdruck, Präfix/Suffix, Leerzeichen bereinigen – mit Vorschau.
+Einzelne Namen per Doppelklick in der Farbliste. Die Regeln werden je Quelldatei
+gespeichert (✎ in der Palettenliste) und gelten für XML und CxF gleich.
+
+AUSGABEORDNER (ab 1.4.0)
+XML und CxF haben je einen eigenen Ordner, leer = neben der Quelldatei.
+
+PRINTFACTORY-CXF (ab 1.3.0)
+Format „PrintFactory-CxF“ erzeugt eine Spotfarben-Bibliothek (Lab D50/2°) im Aufbau
+der PrintFactory-Bibliotheken. Datei nach C:\Users\Public\PrintFactory\Libraries kopieren;
+der Dateiname ist der Bibliotheksname. CMYK-Farben werden über das gewählte CMYK-Profil
+relativ farbmetrisch nach Lab umgerechnet (Profile aus dem Windows-Farbordner und aus
+dem Ordner „profile“ neben dem Programm), RGB über sRGB.
+Funktionsfarben (CutContour, White, Gloss) nur aufnehmen, wenn PrintFactory die
+Schneidkontur bzw. den Tintenkanal dadurch nicht überstimmt.
+
+IN CORELDRAW
+- Palette laden: Fenster > Paletten > Palette öffnen (bzw. Paletten-Manager), XML wählen.
+- PDF-Export: „Volltonfarben in CMYK umwandeln“ ausschalten.
+- Extras > Farbmanagement > Standardeinstellungen > „Volltonfarbdefinition“ legt fest,
+  mit welchen Werten die Spotfarbe im PDF als Alternativfarbe steht (Lab empfohlen).
+
+BAUEN
+build.bat erzeugt dist\SpotPalette\SpotPalette.exe und das Setup-Programm
+(Python 3.11+ nötig, Inno Setup wird bei Bedarf über winget installiert).
+
+Einstellungen: %APPDATA%\SpotPalette\settings.json

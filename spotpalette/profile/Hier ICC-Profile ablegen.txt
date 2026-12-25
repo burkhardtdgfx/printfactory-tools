@@ -1,0 +1,4 @@
+Hier CMYK-Profile (.icc/.icm) ablegen, z. B. ISOcoated_v2_eci.icc.
+SpotPalette findet ausserdem die Profile im Windows-Farbordner
+(C:\Windows\System32\spool\drivers\color).
+Verwendet werden sie fuer den CxF-Export (CMYK -> Lab, relativ farbmetrisch).
