@@ -39,7 +39,8 @@ def app_icon():
 def _hide_spin_buttons(sp, width=84):
     """Pfeiltasten ausblenden wie in PageView (Mausrad und Pfeiltasten gehen weiter)."""
     sp.setStyleSheet("QSpinBox { padding: 3px 6px; }"
-                     "QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }")
+                     "QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }"
+                     "QSpinBox::up-arrow, QSpinBox::down-arrow { image: none; width: 0; height: 0; }")
     sp.setFixedWidth(width)
 
 

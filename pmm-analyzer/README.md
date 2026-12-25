@@ -209,6 +209,14 @@ python pmm_analyzer.py info "APA_909-FS_-_720x720_12p_A" --report bericht.html -
 - **Referenzprofil in der Werkzeugleiste** (Keine / ISOcoated v2 / sRGB / AdobeRGB /
   Display P3 / eigene ICC-Datei); die Seitenleiste entfällt.
 
+## Neu in 2.8.3
+
+- **Pfeile der Zahlenfelder eine Nummer kleiner** (`pf_style.py`): 9 × 5 px statt 11 × 6 px, mit Abstand zum Rand und zur Ziehleiste.
+
+## Neu in 2.8.2
+
+- **Zahlenfelder mit Ziehleiste** (`pf_style.py` STYLE_VERSION 4, in allen fünf Programmen gleich): größere Pfeile (11 × 6 px in 24 px breiter Spalte). Steht die Maus über einem Zahlenfeld, erscheint zwischen Pfeil hoch und Pfeil runter eine kurze Linie (wie in CorelDRAW); daran den Wert hoch-/runterziehen (ein Schritt je 4 px, Umschalt = 10 Schritte, Strg = Zehntelschritte, Esc = Startwert). Pfeile, Mausrad und Eintippen wie bisher.
+
 ## Neu in 2.8.1
 
 - **3D-Gamut: Hülle am Schwarzpol ohne Wellen.** Die GBD-Fläche wird jetzt zylindrisch aufgebaut (Raster L\* × Farbton, `GBD_NL = 100` Stufen, cos-verteilt und damit an den Polen dichter; je Segment die größte Chroma, Lücken je Farbton in L\* interpoliert, Chroma 0 an Schwarz- und Weißpol). Vorher sortierte das GBD die Punkte nach Elevation um L\* 50, was nahe dem Schwarzpol Wellen und einen Trichter erzeugte. Das Datenraster ist grob (56 × 108, `GBD_NLC/NHC`), wird leicht geglättet (Rand nie unter 98 % der Rohwerte) und per kubischem Spline auf das Anzeigeraster (100 × 144) gebracht – ein feines Datenraster zeigte ein Treppenmuster (erste 2.8.1-Fassung). Test 6-Kanal-PMM und ISOcoated: 0,1–0,3 % der Punkte um höchstens 3 Lab-Einheiten außerhalb. Hüllvolumen und „außerhalb Farbraum“ unverändert.

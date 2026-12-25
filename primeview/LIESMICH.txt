@@ -1,5 +1,32 @@
-﻿PrimeView 1.16.33 – PDF-Viewer und Produktionsvorbereitung (bis 1.7.14: PageView)
+﻿PrimeView 1.16.36 – PDF-Viewer und Produktionsvorbereitung (bis 1.7.14: PageView)
 ================================================================================
+
+NEU IN 1.16.36
+--------------
+- „Färben“ in der selektiven Farbkorrektur (350), wie Photoshop „Farbton/Sättigung › Färben“: Häkchen „Färben“ in der
+  Ansicht „Farbton/Sättigung“. Dann bekommen alle Pixel des Bereichs einen Farbton (0–360°, Skala wie Photoshop:
+  0 Rot, 60 Gelb, 120 Grün, 180 Cyan, 240 Blau, 300 Magenta) mit der eingestellten Sättigung (0–100, Vorgabe 25);
+  Helligkeit −100…+100 wie bisher. Die Zeichnung des Bildes bleibt, zu Schwarz und Weiß hin läuft die Farbe aus (Tiefen
+  bleiben schwarz, Lichter weiß). Die Wirkung folgt der Auswahl des Bereichs (weiche Übergänge).
+  - Neuer Bereich „Alle Farben“ (ganzes Bild), z. B. Sepia: Färben, Farbton 35, Sättigung 25.
+  - Farbfeld neben dem Häkchen zeigt den Ton; „⌖ Ton übernehmen“ holt Farbton und Sättigung von einer Stelle im Bild
+    „vorher“.
+  - CMYK-Bilder: über Lab mit dem Profil, übertragen wird nur die Änderung je Kanal (ohne Profil Näherung).
+
+NEU IN 1.16.35
+--------------
+- Pfeile der Zahlenfelder eine Nummer kleiner: 9 × 5 px statt 11 × 6 px, mit Abstand zum
+  oberen und unteren Rand und zur Ziehleiste (bei den 28 px hohen Feldern stießen sie fast an den Rand).
+
+NEU IN 1.16.34
+--------------
+- Zahlenfelder (pf_style.py STYLE_VERSION 4, in allen fünf Programmen gleich): größere Pfeile
+  (11 × 6 px in einer 24 px breiten Spalte, vorher 7 × 4 px in 16 px). Steht die Maus über einem
+  Zahlenfeld, erscheint zwischen Pfeil hoch und Pfeil runter eine kurze Linie (wie in CorelDRAW).
+  Daran den Wert hoch- und runterziehen: nach oben größer, nach unten kleiner, ein Schritt je 4 px
+  Mausweg, der Wert ändert sich sofort mit; Umschalt = 10 Schritte, Strg = Zehntelschritte (bei
+  Kommazahlen), Esc beim Ziehen = zurück auf den Startwert. Pfeile, Mausrad und Eintippen wie bisher;
+  Felder ohne Pfeile (z. B. Seitennummer) bleiben ohne Linie. (349)
 
 NEU IN 1.16.33
 --------------

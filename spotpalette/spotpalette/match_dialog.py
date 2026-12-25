@@ -28,7 +28,8 @@ def _hide_spin_buttons(sp):
     NoButtons lässt mit Fusion + pf_style das Eingabefeld auf 1 px schrumpfen."""
     cls = type(sp).__name__
     sp.setStyleSheet(f"{cls} {{ padding: 3px 6px; }}"
-                     f"{cls}::up-button, {cls}::down-button {{ width: 0; border: none; }}")
+                     f"{cls}::up-button, {cls}::down-button {{ width: 0; border: none; }}"
+                     f"{cls}::up-arrow, {cls}::down-arrow {{ image: none; width: 0; height: 0; }}")
 
 
 def _rgb(lab):

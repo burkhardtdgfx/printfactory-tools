@@ -1,4 +1,4 @@
-﻿PMM-Analyzer 2.8.1 – PrintFactory-PMM-Dateien auswerten und vergleichen
+﻿PMM-Analyzer 2.8.3 – PrintFactory-PMM-Dateien auswerten und vergleichen
 ======================================================================
 
 PMM-Analyzer liest PMM-Dateien (Print Media Mode) von PrintFactory und zeigt Linearisierung,
@@ -15,7 +15,7 @@ INSTALLATION
    „Add python.exe to PATH“ anhaken. Python wird nur zum Bauen gebraucht.
 3. Entpacken, build.bat doppelklicken. Beim ersten Mal werden die Pakete geladen
    (einige Minuten) und Inno Setup wird über winget installiert.
-4. Am Ende entsteht dist\PMM-Analyzer_Setup_2.8.1.exe – damit installieren (auch auf anderen
+4. Am Ende entsteht dist\PMM-Analyzer_Setup_2.8.3.exe – damit installieren (auch auf anderen
    Rechnern, dort ohne Python). Optional: „Öffnen mit“ für .pmm-Dateien eintragen.
    Windows warnt evtl. („Der Computer wurde durch Windows geschützt“), weil das Setup nicht
    signiert ist: „Weitere Informationen“ → „Trotzdem ausführen“.

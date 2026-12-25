@@ -1223,6 +1223,7 @@ class SelectiveSection(QWidget):
     Photoshop oder drei eigene mit Farbtonbalken), je Bereich Farbton/Sättigung/Helligkeit und C/M/Y/K."""
     changed = Signal()
     pickToggled = Signal(bool)
+    toneToggled = Signal(bool)              # 350: Pipette „Ton übernehmen“ (Färben)
 
     def __init__(self, sel0=(), parent=None):
         super().__init__(parent)
@@ -1311,9 +1312,29 @@ class SelectiveSection(QWidget):
         ga, gb = QGridLayout(pa), QGridLayout(pb)
         ga.setContentsMargins(0, 0, 0, 0)
         gb.setContentsMargins(0, 0, 0, 0)
+        self.slw = {}
+        crow = QHBoxLayout()                    # 350: Färben wie in Photoshop
+        self.cb_col = QCheckBox("Färben")
+        self.cb_col.setToolTip("Wie Photoshop „Farbton/Sättigung › Färben“: alle Pixel des Bereichs bekommen einen Farbton "
+                               "(0–360°, Skala wie Photoshop: 0 Rot, 60 Gelb, 120 Grün, 240 Blau) mit der eingestellten "
+                               "Sättigung; die Zeichnung (Helligkeit) bleibt. Mit „Alle Farben“ für das ganze Bild, z. B. "
+                               "Sepia: Farbton 35, Sättigung 25")
+        self.cb_col.toggled.connect(self._colorize)
+        crow.addWidget(self.cb_col)
+        self.sw_col = QLabel()
+        self.sw_col.setFixedSize(34, 20)
+        self.sw_col.setToolTip("gewählter Ton")
+        crow.addWidget(self.sw_col)
+        crow.addStretch(1)
+        self.b_tone = QPushButton("⌖ Ton übernehmen")
+        self.b_tone.setCheckable(True)
+        self.b_tone.setToolTip("Im Bild „vorher“ klicken: Farbton und Sättigung dieser Stelle zum Färben übernehmen")
+        self.b_tone.toggled.connect(self.toneToggled.emit)
+        crow.addWidget(self.b_tone)
+        ga.addLayout(crow, 0, 0, 1, 3)
         for r, (k, name, lo, hi) in enumerate(((1, "Farbton", -180, 180), (2, "Sättigung", -100, 100),
                                                 (3, "Helligkeit", -100, 100))):
-            self._slider(ga, r, k, name, lo, hi)
+            self._slider(ga, r + 1, k, name, lo, hi)
         for r, (k, name) in enumerate(((4, "Cyan"), (5, "Magenta"), (6, "Gelb"), (7, "Schwarz"))):
             self._slider(gb, r, k, name + " %", -100, 100)
         rr = QHBoxLayout()
@@ -1351,6 +1372,8 @@ class SelectiveSection(QWidget):
         g.addWidget(sp, r, 2)
         g.setColumnStretch(1, 1)
         self.sl[k] = sp
+        if hasattr(self, "slw"):
+            self.slw[k] = sl
 
     def key(self):
         return self.cb.currentData() or "red"
@@ -1382,8 +1405,14 @@ class SelectiveSection(QWidget):
         self._guard = True
         try:
             e = self.entry()
+            col = bool(e[15])
+            self._ranges(col)
             for k, sp in self.sl.items():
-                sp.setValue(int(round(e[k])))
+                sp.setValue(int(round(e[{1: 16, 2: 17}.get(k, k) if col else k])))
+            self.cb_col.setChecked(col)
+            self.sw_col.setVisible(col)
+            self.b_tone.setVisible(col)
+            self._swatch(e)
             (self.b_rel if e[8] else self.b_abs).setChecked(True)
             custom = e[0] in imgedit.SEL_CUSTOM
             self.custom.setVisible(custom)
@@ -1400,8 +1429,51 @@ class SelectiveSection(QWidget):
     def _set(self, k, v):
         if self._guard:
             return
-        self._cur()[k] = float(v)
+        c = self._cur()
+        if c[15] and k in (1, 2):               # Färben: Farbton/Sättigung absolut
+            k = {1: 16, 2: 17}[k]
+        c[k] = float(v)
+        self._swatch(c)
         self._emit()
+
+    def _ranges(self, col):
+        for k, (lo, hi) in ({1: (0, 359), 2: (0, 100)} if col else {1: (-180, 180), 2: (-100, 100)}).items():
+            self.sl[k].setRange(lo, hi)
+            if k in self.slw:
+                self.slw[k].setRange(lo, hi)
+        self.sl[1].setWrapping(bool(col))
+        self.sl[1].setSuffix("°")
+
+    def _swatch(self, e):
+        if not e[15]:
+            return
+        r, g, b = imgedit.ps_hue_rgb(e[16])
+        t = e[17] / 100.0
+        rgb = [int(round(255 * (0.5 + (x - 0.5) * t))) for x in (r, g, b)]
+        self.sw_col.setStyleSheet(f"background: rgb({rgb[0]}, {rgb[1]}, {rgb[2]}); border: 1px solid #888; "
+                                  "border-radius: 4px;")
+
+    def _colorize(self, on):
+        if self._guard:
+            return
+        self._cur()[15] = bool(on)
+        if not on:
+            self.b_tone.setChecked(False)
+        self._load()
+        self._emit()
+
+    def picked_tone(self, probe):
+        """350: Pipette „Ton übernehmen“ – Farbton (Photoshop-Skala) und Sättigung der Stelle zum Färben."""
+        if probe is None:
+            return "Färben nur bei RGB- und CMYK-Bildern"
+        c = self._cur()
+        c[15] = True
+        c[16] = imgedit.lch_to_ps_hue(probe["h"])
+        f = imgedit.COLORIZE_C * max(0.15, 1.0 - abs(probe["L"] / 50.0 - 1.0))
+        c[17] = float(round(min(100.0, probe["C"] / f)))
+        self._load()
+        self._emit()
+        return f"Färben: Farbton {c[16]:.0f}°, Sättigung {c[17]:.0f}"
 
     def _method(self, _on):
         if self._guard:
@@ -1596,6 +1668,7 @@ class AdjustDialog(QDialog):
         self.selsec = SelectiveSection(v0[6])                 # 346: selektive Farbkorrektur (aufklappbar)
         self.selsec.changed.connect(self._kick)
         self.selsec.pickToggled.connect(lambda on: self._set_pick("sel" if on else None))
+        self.selsec.toneToggled.connect(lambda on: self._set_pick("tone" if on else None))
         left.addWidget(self.selsec)
         from PySide6.QtWidgets import QScrollArea
         sc1 = QScrollArea()
@@ -1799,7 +1872,7 @@ class AdjustDialog(QDialog):
     # ---- Pipetten ------------------------------------------------------------
     def _set_pick(self, kind):
         self._pick = kind
-        for k, b in list(self.b_pick.items()) + [("sel", self.selsec.b_pick)]:
+        for k, b in list(self.b_pick.items()) + [("sel", self.selsec.b_pick), ("tone", self.selsec.b_tone)]:
             if k != kind and b.isChecked():
                 b.blockSignals(True)
                 b.setChecked(False)
@@ -1813,6 +1886,15 @@ class AdjustDialog(QDialog):
             return
         e = self._entry()
         if e is None or "small" not in e:
+            return
+        if self._pick == "tone":                      # 350: Ton übernehmen (Färben)
+            try:
+                probe = imgedit.sel_probe(e["small"], e["sinfo"], x, y, e["inv"], e["prof"])
+                self._pick_msg = self.selsec.picked_tone(probe)
+            except Exception as ex:
+                self._pick_msg = f"⚠ {ex}"
+            self.selsec.b_tone.setChecked(False)
+            self._kick()
             return
         if self._pick == "sel":                       # 346: Bereich wählen
             mods = QApplication.keyboardModifiers()

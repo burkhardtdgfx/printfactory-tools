@@ -238,6 +238,22 @@ Das Monitorprofil wird automatisch aus Windows übernommen. Ohne kalibrierten
 Monitor ist kein Softproof verbindlich.
 
 
+NEU IN 2.1.9
+------------
+- Pfeile der Zahlenfelder eine Nummer kleiner: 9 × 5 px statt 11 × 6 px, mit Abstand zum
+  oberen und unteren Rand und zur Ziehleiste (bei den 28 px hohen Feldern stießen sie fast an den Rand).
+
+NEU IN 2.1.8
+------------
+- Zahlenfelder (pf_style.py STYLE_VERSION 4, in allen fünf Programmen gleich): größere Pfeile
+  (11 × 6 px in einer 24 px breiten Spalte, vorher 7 × 4 px in 16 px). Steht die Maus über einem
+  Zahlenfeld, erscheint zwischen Pfeil hoch und Pfeil runter eine kurze Linie (wie in CorelDRAW).
+  Daran den Wert hoch- und runterziehen: nach oben größer, nach unten kleiner, ein Schritt je 4 px
+  Mausweg, der Wert ändert sich sofort mit; Umschalt = 10 Schritte, Strg = Zehntelschritte (bei
+  Kommazahlen), Esc beim Ziehen = zurück auf den Startwert. Pfeile, Mausrad und Eintippen wie bisher;
+  Felder ohne Pfeile (z. B. Seitennummer) bleiben ohne Linie.
+
+
 BEDIENUNG
 ---------
 Datei               Menü: Öffnen … (Strg+O), Zuletzt geöffnet (bis zu 10),

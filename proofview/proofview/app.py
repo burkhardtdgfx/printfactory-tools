@@ -318,7 +318,8 @@ class MainWindow(QMainWindow):
         # dem Stylesheet das Textfeld auf 1 Pixel zusammenschieben
         self.page_spin.setStyleSheet(
             "QSpinBox { padding: 3px 2px; }"
-            "QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }")
+            "QSpinBox::up-button, QSpinBox::down-button { width: 0; border: none; }"
+            "QSpinBox::up-arrow, QSpinBox::down-arrow { image: none; width: 0; height: 0; }")
         self.page_spin.setAlignment(Qt.AlignCenter)
         self.page_spin.valueChanged.connect(self.goto_page)
         tb.addWidget(self.page_spin)

@@ -672,7 +672,8 @@ def describe_vals(vals):
         what = " und ".join(w for w, n in (("Tonwertkorrektur", n_lv), ("Gradationskurve", n_cv)) if n)
         parts.append(f"{what} ({' + '.join(ks)})")
     if v[6]:
-        parts.append("Selektive Farbe (" + ", ".join(SEL_NAMES.get(e[0], e[0]) for e in v[6]) + ")")
+        parts.append("Selektive Farbe (" + ", ".join(SEL_NAMES.get(e[0], e[0]) + (" gefärbt" if len(e) > 15 and e[15]
+                                                                                    else "") for e in v[6]) + ")")
     if v[4]:
         g = v[4]
         t = f"Körnung {g[0]:.1f} % · {g[1]:.2f} mm".replace(".", ",")
@@ -1143,16 +1144,19 @@ def apply_grain(v, info, g, origin_y=None, W=None, H=None, x0=0, y0=0, noise=Non
 # K auf alle drei). Gewicht 0–1 je Pixel – weiche Übergänge; die Bereiche werden vom Stand vor dieser Stufe bestimmt.
 SEL_FIXED = ("red", "yellow", "green", "cyan", "blue", "magenta", "white", "neutral", "black")
 SEL_CUSTOM = ("e1", "e2", "e3")
-SEL_KEYS = SEL_FIXED + SEL_CUSTOM
-SEL_NAMES = {"red": "Rot", "yellow": "Gelb", "green": "Grün", "cyan": "Cyan", "blue": "Blau", "magenta": "Magenta",
+SEL_ALL = "all"             # 350: ganzes Bild (z. B. zum Färben)
+SEL_KEYS = (SEL_ALL,) + SEL_FIXED + SEL_CUSTOM
+SEL_NAMES = {"all": "Alle Farben", "red": "Rot", "yellow": "Gelb", "green": "Grün", "cyan": "Cyan", "blue": "Blau", "magenta": "Magenta",
              "white": "Weiß", "neutral": "Neutral", "black": "Schwarz", "e1": "Eigener Bereich 1",
              "e2": "Eigener Bereich 2", "e3": "Eigener Bereich 3"}
-SEL_DEFAULT = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, True, 0.0, 15.0, 45.0, 10.0, 0.0, 100.0)
+SEL_DEFAULT = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, True, 0.0, 15.0, 45.0, 10.0, 0.0, 100.0, False, 0.0, 25.0)
+# 350 (1.16.36): Elemente 15–17 = Färben (wie Photoshop „Farbton/Sättigung › Färben“), Farbton 0–360°, Sättigung 0–100
+COLORIZE_C = 0.8            # Sättigung 100 beim Färben = Buntheit C* 80
 
 
 def sel_entry(key, vals=None):
     """Vollständiger, bereinigter Eintrag für Bereich key."""
-    v = (list(vals or ()) + list(SEL_DEFAULT[len(vals or ()):]))[:14]
+    v = (list(vals or ()) + list(SEL_DEFAULT[len(vals or ()):]))[:17]
     h = round(min(max(float(v[0]), -180.0), 180.0), 1)
     sl = [round(min(max(float(x), -100.0), 100.0), 1) for x in v[1:7]]
     rel = bool(v[7])
@@ -1162,11 +1166,14 @@ def sel_entry(key, vals=None):
     minc = round(min(max(float(v[11]), 0.0), 100.0), 1)
     llo = round(min(max(float(v[12]), 0.0), 100.0), 1)
     lhi = round(min(max(float(v[13]), llo), 100.0), 1)
-    return (str(key), h) + tuple(sl) + (rel, hc, hin, hout, minc, llo, lhi)
+    col = bool(v[14])
+    ch = round(float(v[15]) % 360.0, 1)
+    cs = round(min(max(float(v[16]), 0.0), 100.0), 1)
+    return (str(key), h) + tuple(sl) + (rel, hc, hin, hout, minc, llo, lhi, col, ch, cs)
 
 
 def sel_active(e):
-    return abs(e[1]) >= 0.05 or any(abs(x) >= 0.05 for x in e[2:8])
+    return abs(e[1]) >= 0.05 or any(abs(x) >= 0.05 for x in e[2:8]) or (len(e) > 15 and bool(e[15]))
 
 
 def norm_selective(sel):
@@ -1215,6 +1222,8 @@ def _fixed_weight(rgb, key):
     mx = np.maximum(np.maximum(r, g), b)
     mn = np.minimum(np.minimum(r, g), b)
     md = r + g + b - mx - mn
+    if key == SEL_ALL:
+        return np.ones_like(r)
     if key == "white":
         return np.clip((mn - 0.5) * 2.0, 0.0, 1.0)
     if key == "black":
@@ -1261,12 +1270,47 @@ def selective_weight(v, info, e, prof=None):
     return _custom_weight(lab, e) if custom else _fixed_weight(rgb, e[0]).astype(_np().float32)
 
 
+def ps_hue_rgb(h):
+    """Farbe (sRGB 0–1) zu einem Farbton auf der Photoshop-Skala (HSB: 0° Rot, 60° Gelb, 120° Grün … voll gesättigt)."""
+    h = (float(h) % 360.0) / 60.0
+    k = lambda n: max(0.0, min(1.0, abs((h + n) % 6.0 - 3.0) - 1.0))
+    return k(0.0), k(4.0), k(2.0)
+
+
+def ps_hue_to_lch(h):
+    """350: Farbton der Photoshop-Skala → Farbton in LCh (Grad)."""
+    np = _np()
+    lab = _srgb_to_lab(np.array([[ps_hue_rgb(h)]], np.float32))[0, 0]
+    return math.degrees(math.atan2(float(lab[2]), float(lab[1]))) % 360.0
+
+
+def lch_to_ps_hue(hl):
+    """Umkehrung von ps_hue_to_lch (auf 1° genau) – für die Pipette „Ton übernehmen“."""
+    best, bd = 0, 999.0
+    for h in range(360):
+        d = abs((ps_hue_to_lch(h) - hl + 180.0) % 360.0 - 180.0)
+        if d < bd:
+            best, bd = h, d
+    return float(best)
+
+
 def _lch_adjust(lab, w, e):
     np = _np()
     out = lab.copy()
     L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
     C = np.hypot(a, b)
     h = np.arctan2(b, a)
+    if len(e) > 15 and e[15]:                           # 350: Färben – ein Farbton für alle Pixel des Bereichs
+        if abs(e[3]) >= 0.05:
+            k = w * e[3] / 100.0
+            L = np.where(k > 0, L + k * (100.0 - L), L + k * L)
+        L = np.clip(L, 0.0, 100.0)
+        ct = e[17] * COLORIZE_C * (1.0 - np.abs(L / 50.0 - 1.0))     # wie HSL: zu Schwarz/Weiß hin ohne Farbe
+        ht = math.radians(ps_hue_to_lch(e[16]))
+        out[..., 0] = L
+        out[..., 1] = a * (1.0 - w) + ct * math.cos(ht) * w
+        out[..., 2] = b * (1.0 - w) + ct * math.sin(ht) * w
+        return out
     if abs(e[1]) >= 0.05:
         h = h + np.radians(e[1]) * w
     if abs(e[2]) >= 0.05:
@@ -1298,7 +1342,7 @@ def apply_selective(v, info, sel, prof=None):
     for e, w in ws:
         if not np.any(w > 1e-4):
             continue
-        hsl = abs(e[1]) >= 0.05 or abs(e[2]) >= 0.05 or abs(e[3]) >= 0.05
+        hsl = abs(e[1]) >= 0.05 or abs(e[2]) >= 0.05 or abs(e[3]) >= 0.05 or bool(e[15])
         if hsl:
             if not is_cmyk:
                 v = _lab_to_srgb(_lch_adjust(_srgb_to_lab(v), w, e)).astype(np.float32)

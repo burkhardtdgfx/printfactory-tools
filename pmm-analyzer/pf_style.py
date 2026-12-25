@@ -1,4 +1,5 @@
-"""Gemeinsamer Look für PMM-Analyzer und ProofView (Paletten, Farben, Stylesheet).
+"""Gemeinsamer Look für PMM-Analyzer, ProofView, PrimeView, ArgyllCal und SpotPalette (Paletten, Farben, Stylesheet,
+Eingabefelder).
 
 Diese Datei ist in beiden Programmen identisch (PMM-Analyzer: pf_style.py,
 ProofView: proofview/pf_style.py) und darf keine programmspezifischen Importe enthalten.
@@ -6,12 +7,15 @@ ProofView: proofview/pf_style.py) und darf keine programmspezifischen Importe en
 import os
 import tempfile
 
-from PySide6.QtCore import Qt, QPointF, QObject, QEvent, QTimer
+from PySide6.QtCore import Qt, QPointF, QObject, QEvent, QTimer, QRectF
 from PySide6.QtGui import QColor, QGuiApplication, QPalette, QPixmap, QPainter, QPolygonF
-from PySide6.QtWidgets import QApplication, QAbstractSpinBox, QLineEdit
+from PySide6.QtWidgets import QApplication, QAbstractSpinBox, QDoubleSpinBox, QLineEdit, QStyle, QStyleOptionSpinBox
 
-STYLE_VERSION = 3
+STYLE_VERSION = 4
 LIVE_DELAY_MS = 450      # Zahlenfelder ohne Sofortübernahme: Wert nach dieser Tipp-Pause übernehmen
+SPIN_BTN_W = 24          # Breite der Pfeilspalte der Zahlenfelder (STYLE_VERSION 4, vorher Qt-Standard ≈ 16)
+DRAG_PX = 4              # Ziehleiste: ein Schritt je so viele Pixel Mausweg
+_THEME = {}              # aktuelle Farben (apply_app_theme) für die Ziehleiste
 
 COLORS = {
     "dark": {"tb": "#2c2e31", "deep": "#1e1f22", "bar": "#2b2d30", "fg": "#dfe1e5",
@@ -99,8 +103,32 @@ def _arrow(color, up):
     return path.replace("\\", "/")
 
 
+def _spin_arrow(color, up):
+    """Pfeil der Zahlenfelder (STYLE_VERSION 4): Dreieck 9 × 5 px in einem 13 × 13-Bild – mit Abstand zum Rand des
+    Felds und zur Ziehleiste zwischen Pfeil hoch und Pfeil runter (in PrimeView 1.16.34 usw. 11 × 6 px, stieß bei
+    28 px hohen Feldern fast an den Rand)."""
+    name = "pfspin2_%s_%s.png" % (color.lstrip("#"), "up" if up else "down")    # neuer Name: alte Bilder im Temp
+    path = os.path.join(tempfile.gettempdir(), name)
+    if not os.path.isfile(path):
+        pm = QPixmap(13, 13)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(color))
+        pts = [QPointF(2, 9), QPointF(11, 9), QPointF(6.5, 4)] if up else \
+              [QPointF(2, 4), QPointF(11, 4), QPointF(6.5, 9)]
+        p.drawPolygon(QPolygonF(pts))
+        p.end()
+        pm.save(path, "PNG")
+    return path.replace("\\", "/")
+
+
 def build_qss(c):
     down, up = _arrow(c["muted"], False), _arrow(c["muted"], True)
+    sdn, sup = _spin_arrow(c["muted"], False), _spin_arrow(c["muted"], True)
+    sdn_h, sup_h = _spin_arrow(c["fg"], False), _spin_arrow(c["fg"], True)
+    sdn_d, sup_d = _spin_arrow(c["border"], False), _spin_arrow(c["border"], True)
     return f"""
     QFrame#toolbar {{ background: {c['tb']}; border-bottom: 1px solid {c['border']}; }}
     QFrame#sidebar {{ background: {c['bar']}; border-left: 1px solid {c['border']}; }}
@@ -137,6 +165,18 @@ def build_qss(c):
     QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus {{
         border-color: {c['accent']}; }}
     QComboBox:disabled, QSpinBox:disabled, QLineEdit:disabled {{ color: {c['muted']}; }}
+    QSpinBox, QDoubleSpinBox {{ padding-right: {SPIN_BTN_W + 4}px; }}
+    QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ subcontrol-origin: border; width: {SPIN_BTN_W}px;
+        border: none; border-left: 1px solid {c['border']}; background: transparent; }}
+    QAbstractSpinBox::up-button {{ subcontrol-position: top right; border-top-right-radius: 6px; }}
+    QAbstractSpinBox::down-button {{ subcontrol-position: bottom right; border-bottom-right-radius: 6px; }}
+    QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background: {c['btn_h']}; }}
+    QAbstractSpinBox::up-arrow {{ image: url({sup}); width: 13px; height: 13px; }}
+    QAbstractSpinBox::down-arrow {{ image: url({sdn}); width: 13px; height: 13px; }}
+    QAbstractSpinBox::up-arrow:hover {{ image: url({sup_h}); }}
+    QAbstractSpinBox::down-arrow:hover {{ image: url({sdn_h}); }}
+    QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off {{ image: url({sup_d}); }}
+    QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off {{ image: url({sdn_d}); }}
     QComboBox::drop-down {{ border: none; width: 22px; }}
     QComboBox::down-arrow {{ image: url({down}); width: 10px; height: 10px; }}
     QComboBox QAbstractItemView {{ background: {c['bar']}; border: 1px solid {c['border']};
@@ -202,10 +242,148 @@ class _InputHelper(QObject):
     - Klick (Maus/Touch) in ein Zahlen- oder Textfeld markiert den ganzen Inhalt (wie Tab) – Tippen ersetzt ihn,
       ein zweiter Klick setzt den Cursor normal.
     - Zahlenfelder, die ihren Wert sonst erst mit Enter/Tab übernehmen (keyboardTracking aus), übernehmen ihn nach
-      einer kurzen Tipp-Pause (LIVE_DELAY_MS); Enter/Tab wie bisher."""
+      einer kurzen Tipp-Pause (LIVE_DELAY_MS); Enter/Tab wie bisher.
+    - Ziehleiste (STYLE_VERSION 4, wie CorelDRAW): Steht die Maus über einem Zahlenfeld, erscheint zwischen Pfeil hoch
+      und Pfeil runter eine kurze Linie; daran zieht man den Wert hoch (größer) und runter (kleiner), ein Schritt je
+      DRAG_PX Pixel über stepBy (eigene Schrittweiten des Felds gelten), Umschalt = 10 Schritte, Strg = Zehntelschritt
+      (Kommazahlen), Esc beim Ziehen = Startwert."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._drag = None           # (Feld, Start-y, Startwert, angewandte Schritte)
+        self._hot = None            # Feld, dessen Linie gerade unter der Maus liegt
+
+    # ---- Ziehleiste ------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _buttons(sb):
+        """Pfeil hoch und Pfeil runter (QRect) so, wie der Stil sie gerade zeichnet."""
+        opt = QStyleOptionSpinBox()
+        opt.initFrom(sb)
+        opt.rect = sb.rect()
+        opt.subControls = QStyle.SC_SpinBoxUp | QStyle.SC_SpinBoxDown | QStyle.SC_SpinBoxEditField
+        opt.buttonSymbols = sb.buttonSymbols()
+        st = sb.style()
+        return (st.subControlRect(QStyle.CC_SpinBox, opt, QStyle.SC_SpinBoxUp, sb),
+                st.subControlRect(QStyle.CC_SpinBox, opt, QStyle.SC_SpinBoxDown, sb))
+
+    @staticmethod
+    def _grip_ok(sb):
+        if not sb.isEnabled() or sb.isReadOnly() or sb.buttonSymbols() == QAbstractSpinBox.NoButtons:
+            return False
+        up, dn = _InputHelper._buttons(sb)
+        return up.width() >= 12 and dn.width() >= 12 and up.bottom() < dn.bottom()
+
+    @staticmethod
+    def _grip_rect(sb):
+        """(Spalte, Linie, Greifzone) in Widget-Koordinaten – zwischen Pfeil hoch und Pfeil runter."""
+        up, dn = _InputHelper._buttons(sb)
+        col = QRectF(min(up.left(), dn.left()), up.top(), max(up.width(), dn.width()), dn.bottom() - up.top() + 1)
+        h = col.height()
+        cy = (up.bottom() + 1 + dn.top()) / 2.0
+        line = QRectF(col.left() + (col.width() - 12) / 2.0, cy - 1, 12, 2)
+        zone = max(3.0, h * 0.16)
+        return col, line, QRectF(col.left(), cy - zone, col.width(), 2 * zone)
+
+    def _paint_grip(self, sb, ev):
+        sb.event(ev)                # erst das Feld selbst malen, dann die Linie darüber
+        drag = self._drag is not None and self._drag[0] is sb
+        if not (drag or sb.underMouse()) or not self._grip_ok(sb):
+            return True
+        _col, line, _z = self._grip_rect(sb)
+        hot = drag or self._hot is sb
+        c = _THEME or COLORS["dark"]
+        p = QPainter(sb)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(c["accent"] if hot else c["muted"]))
+        if hot:
+            line.adjust(0, -0.5, 0, 0.5)
+        p.drawRoundedRect(line, 1, 1)
+        p.end()
+        return True
+
+    def _set_hot(self, sb, hot):
+        if hot and self._hot is not sb:
+            self._hot = sb
+            sb.setCursor(Qt.SizeVerCursor)
+            sb.update()
+        elif not hot and self._hot is sb:
+            self._hot = None
+            if self._drag is None:
+                sb.unsetCursor()
+            sb.update()
+
+    def _grip_event(self, sb, ev):
+        t = ev.type()
+        if t == QEvent.Paint:
+            return self._paint_grip(sb, ev)
+        if t in (QEvent.Enter, QEvent.HoverEnter, QEvent.Leave, QEvent.HoverLeave):
+            if t in (QEvent.Leave, QEvent.HoverLeave):
+                self._set_hot(sb, False)
+            sb.update()
+            return False
+        if not self._grip_ok(sb):
+            return False
+        if t in (QEvent.HoverMove, QEvent.MouseMove) and self._drag is None:
+            pos = ev.position() if hasattr(ev, "position") else ev.posF()
+            self._set_hot(sb, self._grip_rect(sb)[2].contains(pos))
+            return False
+        if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton and self._hot is sb:
+            self._drag = [sb, ev.position().y(), sb.value(), 0.0]
+            sb.setFocus(Qt.MouseFocusReason)
+            sb.update()
+            return True
+        if self._drag is None or self._drag[0] is not sb:
+            return False
+        if t == QEvent.MouseMove:
+            d = self._drag
+            mods = ev.modifiers()
+            fine = bool(mods & Qt.ControlModifier) and isinstance(sb, QDoubleSpinBox)
+            n = (d[1] - ev.position().y()) / float(DRAG_PX)
+            n = round(n * (10 if mods & Qt.ShiftModifier else 1), 1 if fine else 0)
+            if fine:
+                n = round(n / 10.0, 2)
+            delta = n - d[3]
+            if abs(delta) >= (0.1 if fine else 1):
+                if fine:
+                    sb.setValue(sb.value() + delta * sb.singleStep())
+                else:
+                    sb.stepBy(int(round(delta)))
+                d[3] = n
+            return True
+        if t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
+            self._end_drag()
+            return True
+        if t == QEvent.KeyPress and ev.key() == Qt.Key_Escape:
+            sb.setValue(self._drag[2])
+            self._end_drag()
+            return True
+        return False
+
+    def _end_drag(self):
+        d, self._drag = self._drag, None
+        if d is not None:
+            sb = d[0]
+            try:
+                pos = sb.mapFromGlobal(sb.cursor().pos())
+                inside = self._grip_rect(sb)[2].contains(QPointF(pos))
+                if not inside:
+                    self._set_hot(sb, False)
+                    sb.unsetCursor()
+                sb.update()
+            except RuntimeError:
+                pass
 
     def eventFilter(self, obj, ev):
         try:
+            if isinstance(obj, QAbstractSpinBox) and ev.type() in _GRIP_EVENTS:
+                if self._grip_event(obj, ev):
+                    return True
+            elif self._drag is not None and ev.type() == QEvent.KeyPress and ev.key() == Qt.Key_Escape:
+                sb = self._drag[0]                  # Esc geht beim Ziehen an das Textfeld im Zahlenfeld
+                sb.setValue(self._drag[2])
+                self._end_drag()
+                return True
             if ev.type() == QEvent.FocusIn and ev.reason() == Qt.MouseFocusReason:
                 w = self._field(obj)
                 if w is not None:
@@ -260,6 +438,10 @@ class _InputHelper(QObject):
         sb.lineEdit().textEdited.connect(lambda _t: t.start())
 
 
+_GRIP_EVENTS = {QEvent.Paint, QEvent.Enter, QEvent.Leave, QEvent.HoverEnter, QEvent.HoverLeave, QEvent.HoverMove,
+                QEvent.MouseMove, QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.KeyPress}
+
+
 def install_input_helper(app=None):
     """Eingabefeld-Verhalten (siehe _InputHelper) einmal an der Anwendung installieren."""
     app = app or QApplication.instance()
@@ -283,6 +465,8 @@ def apply_app_theme(theme):
         pass
     dark = theme == "dark" or (theme not in ("light", "dark") and system_is_dark())
     colors = dict(COLORS["dark" if dark else "light"])
+    _THEME.clear()
+    _THEME.update(colors)
     app.setPalette(dark_palette() if dark else light_palette())
     app.setStyleSheet(build_qss(colors))
     return dark, colors

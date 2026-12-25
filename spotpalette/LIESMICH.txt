@@ -1,4 +1,4 @@
-SpotPalette 1.5.2
+SpotPalette 1.5.4
 =================
 
 Wandelt Farbpaletten in CorelDRAW-Paletten mit Volltonfarben um.
@@ -23,6 +23,14 @@ Je Palette eine CorelDRAW-XML-Datei (Standard: neben der Quelldatei, Zusatz „_
 Werte bleiben im Farbmodell der Quelle (Lab bleibt Lab). Doppelte Farbnamen werden
 durchnummeriert. Option „nach Nummer sortieren“: 1, 2 … 10 statt 1, 10, 2.
 Der Palettenname lässt sich in der Liste per Doppelklick ändern.
+
+ZAHLENFELDER MIT ZIEHLEISTE (ab 1.5.3)
+Größere Pfeile (seit 1.5.4 9 × 5 px mit Abstand zum Rand, vorher 7 × 4 px) in einer 24 px breiten Spalte. Steht die Maus über einem
+Zahlenfeld, erscheint zwischen Pfeil hoch und Pfeil runter eine kurze Linie (wie in CorelDRAW).
+Daran den Wert hoch- und runterziehen: nach oben größer, nach unten kleiner, ein Schritt je 4 px
+Mausweg, der Wert ändert sich sofort mit; Umschalt = 10 Schritte, Strg = Zehntelschritte (bei
+Kommazahlen), Esc beim Ziehen = zurück auf den Startwert. Pfeile, Mausrad und Eintippen wie bisher;
+Felder ohne Pfeile (z. B. Seitennummer) bleiben ohne Linie.
 
 MEHRSPRACHIGE COREL-PALETTEN (ab 1.5.1)
 Paletten wie die Standard-CMYK-Palette von CorelDRAW tragen an den Farben nur eine

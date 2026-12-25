@@ -167,6 +167,8 @@ class PrintDialog(QDialog):
                     stop:1 {c['deep']}); }}
             QRadioButton::indicator:disabled {{ border-color: {c['border']}; }}
             QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
+            QSpinBox::up-arrow, QSpinBox::down-arrow {{ image: none; width: 0; height: 0; }}
+            QSpinBox {{ padding-right: 8px; }}
         """)
         self.printer = QPrinter(QPrinter.HighResolution)
 
