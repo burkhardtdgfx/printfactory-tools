@@ -3176,6 +3176,7 @@ class MainWindow(QMainWindow):
         sp.setDecimals(1)
         sp.setSuffix(" mm")
         sp.setValue(float(cur[0]) if cur and cur[0] else float(getattr(self.settings, "fit_bleed", 2.0) or 2.0))
+        sp.setProperty("pfNeutral", 2.0)            # 351
         sp.setToolTip("0 mm entfernt die Seitenrand-Überfüllung der markierten Seiten")
         row.addWidget(sp)
         mode0 = doc.page_bleed_mode.get((refs[0].src, refs[0].index)) if cur else getattr(self.settings, "img_bleed",
@@ -4021,6 +4022,7 @@ class MainWindow(QMainWindow):
             sp.setKeyboardTracking(False)
             sp.setMinimumWidth(92)
             sp.valueChanged.connect(lambda _v, k=key: self._crop_spin(k))
+            sp.setProperty("pfNoReset", True)       # 351
             self.crop_sp[key] = sp
             lay.addWidget(sp)
         lay.addSpacing(8)
@@ -7973,6 +7975,7 @@ class MainWindow(QMainWindow):
             lay.addWidget(QLabel(lab))
             sp = self._mm_spin(-100000.0 if key in "xy" else 0.01, 100000.0)
             sp.valueChanged.connect(lambda _v, k=key: self._xf_spin(k))
+            sp.setProperty("pfNoReset", True)       # 351: Doppelklick setzt Lage/Größe nicht zurück
             self.xf_sp[key] = sp
             lay.addWidget(sp)
         lay.addWidget(QLabel("Drehen"))

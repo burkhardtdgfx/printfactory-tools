@@ -44,6 +44,10 @@ class BleedSpin(StepSpin):
     STEPS = ((3.0, 0.1),)
     TOP = 0.5
 
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.setProperty("pfNeutral", 2.0)  # 351: Doppelklick = Vorgabe 2 mm
+
 
 def step_value(title, label, value, lo, hi, dec, parent=None, suffix=" mm"):
     """340: Zahl abfragen wie QInputDialog.getDouble, aber mit gestufter Schrittweite (StepSpin). → (Wert, ok)."""

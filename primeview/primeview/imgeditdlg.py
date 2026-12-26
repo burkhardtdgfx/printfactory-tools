@@ -4,7 +4,7 @@ Freistellen (106/107, Bereich und Pinsel seit 1.9.7), Schneidekontur aus dem Bil
 import math
 
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, Signal
-from PySide6.QtGui import QImage, QPixmap, QPainter, QPen, QColor, QPainterPath
+from PySide6.QtGui import QImage, QPixmap, QPainter, QPen, QColor, QPainterPath, QIcon
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QComboBox, QDoubleSpinBox,
                                QSpinBox, QSlider, QPushButton, QDialogButtonBox, QCheckBox, QApplication, QSizePolicy,
                                QFrame, QWidget, QTabWidget, QStackedWidget, QGroupBox)
@@ -1106,22 +1106,71 @@ class CloneCanvas(QWidget):
         self.update()
 
 
+def _side_arrow(color, left):
+    """355: kleines Dreieck ◀/▶ (5×9 in 13×13) wie die Pfeile der Zahlenfelder."""
+    img = QImage(13, 13, QImage.Format_ARGB32_Premultiplied)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(color)
+    path = QPainterPath()
+    if left:
+        path.moveTo(9, 2)
+        path.lineTo(9, 11)
+        path.lineTo(4, 6.5)
+    else:
+        path.moveTo(4, 2)
+        path.lineTo(4, 11)
+        path.lineTo(9, 6.5)
+    path.closeSubpath()
+    p.drawPath(path)
+    p.end()
+    return QIcon(QPixmap.fromImage(img))
+
+
+class _RgbInfo:
+    family = "rgb"
+
+
+_RGB_INFO = _RgbInfo()
+
+
 class HueBar(QWidget):
     """346: Farbtonbalken eines eigenen Bereichs – Mitte des Balkens = Mitte des Bereichs (der Balken läuft mit, kein
     Sprung bei 0°/360°). Innere Griffe = voller Bereich, äußere = Ende des weichen Übergangs. Ziehen im Bereich verschiebt
-    den Farbton, Klick daneben setzt die Mitte."""
+    den Farbton, Klick daneben setzt die Mitte. 353: linke und rechte Seite getrennt; Umschalt beim Ziehen eines Griffs
+    stellt beide Seiten gleich."""
     changed = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumHeight(34)
         self.setMouseTracking(True)
-        self.hc, self.hin, self.hout = 0.0, 15.0, 45.0
+        self.hc = 0.0
+        self.hin, self.hout, self.hin_r, self.hout_r = 15.0, 45.0, 15.0, 45.0
         self._drag = None
         self._cols = None
+        self.setFocusPolicy(Qt.ClickFocus)              # 355: Pfeiltasten ←/→ verschieben den Bereich
 
-    def set_range(self, hc, hin, hout):
-        self.hc, self.hin, self.hout = float(hc) % 360.0, float(hin), max(float(hin), float(hout))
+    def shift(self, deg):
+        """355: Mitte des Bereichs um deg verschieben (< 0 = zu den Farben links im Balken)."""
+        self.hc = (self.hc + float(deg)) % 360.0
+        self.update()
+        self.changed.emit()
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Left, Qt.Key_Right):
+            step = 10.0 if e.modifiers() & Qt.ShiftModifier else 1.0
+            self.shift(-step if e.key() == Qt.Key_Left else step)
+            return
+        super().keyPressEvent(e)
+
+    def set_range(self, hc, hin, hout, hin_r=None, hout_r=None):
+        self.hc = float(hc) % 360.0
+        self.hin, self.hout = float(hin), max(float(hin), float(hout))
+        self.hin_r = self.hin if hin_r is None else float(hin_r)
+        self.hout_r = max(self.hin_r, self.hout if hout_r is None else float(hout_r))
         self.update()
 
     def _colors(self):
@@ -1141,6 +1190,9 @@ class HueBar(QWidget):
         w = max(1, self.width() - 12)
         return (x - 6) / w * 360.0 - 180.0
 
+    def _handles(self):
+        return (("out_l", -self.hout), ("in_l", -self.hin), ("in_r", self.hin_r), ("out_r", self.hout_r))
+
     def paintEvent(self, _e):
         p = QPainter(self)
         cols = self._colors()
@@ -1152,21 +1204,21 @@ class HueBar(QWidget):
             p.drawLine(6 + i, top, 6 + i, top + hb)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 120))
-        xo0, xo1 = self._x(-self.hout), self._x(self.hout)
+        xo0, xo1 = self._x(-self.hout), self._x(self.hout_r)
         p.drawRect(QRectF(6, top, max(0.0, xo0 - 6), hb))
         p.drawRect(QRectF(xo1, top, max(0.0, 6 + w - xo1), hb))
         path = QPainterPath()                                   # Verlauf des Gewichts als Linie
         path.moveTo(self._x(-self.hout), top + hb)
         path.lineTo(self._x(-self.hin), top + 1)
-        path.lineTo(self._x(self.hin), top + 1)
-        path.lineTo(self._x(self.hout), top + hb)
+        path.lineTo(self._x(self.hin_r), top + 1)
+        path.lineTo(self._x(self.hout_r), top + hb)
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(255, 255, 255), 2.0))
         p.drawPath(path)
         p.setPen(QPen(QColor(20, 20, 20), 1.0))
-        for off, inner in ((-self.hout, False), (-self.hin, True), (self.hin, True), (self.hout, False)):
+        for name, off in self._handles():
             x = self._x(off)
-            p.setBrush(QColor(255, 255, 255) if inner else QColor(160, 160, 160))
+            p.setBrush(QColor(255, 255, 255) if name.startswith("in") else QColor(160, 160, 160))
             tri = QPainterPath()
             tri.moveTo(x, top + hb + 1)
             tri.lineTo(x - 5, top + hb + 9)
@@ -1175,20 +1227,35 @@ class HueBar(QWidget):
             p.drawPath(tri)
         p.end()
 
+    def _hits(self, x):
+        """Griffe im Fangbereich, der nächste zuerst; 354: liegen mehrere (fast) gleichauf, alle davon."""
+        hs = sorted((abs(self._x(off) - x), name) for name, off in self._handles() if abs(self._x(off) - x) <= 7)
+        return [n for d, n in hs if d <= hs[0][0] + 2.0] if hs else []
+
     def _hit(self, x):
-        best = None
-        for name, off in (("out", -self.hout), ("in", -self.hin), ("in", self.hin), ("out", self.hout)):
-            d = abs(self._x(off) - x)
-            if d <= 7 and (best is None or d < best[1]):
-                best = (name, d)
-        return best[0] if best else None
+        hs = self._hits(x)
+        return hs[0] if hs else None
+
+    @staticmethod
+    def _choose(cands, dx):
+        """354: bei übereinanderliegenden Griffen entscheidet die Zugrichtung – nach außen der äußere, nach innen
+        der innere (auf der Seite, zu der gezogen wird)."""
+        right = dx > 0
+        outward = [c for c in cands if c.endswith("_r") == right]     # Seite, auf der nach außen gezogen wird
+        if outward:
+            return next((c for c in outward if c.startswith("out")), outward[0])
+        return next((c for c in cands if c.startswith("in")), cands[0])
+
+    def _inside(self, off):
+        return -self.hout <= off <= self.hout_r
 
     def mousePressEvent(self, e):
         x = e.position().x()
-        h = self._hit(x)
+        hs = self._hits(x)
+        h = hs[0] if len(hs) == 1 else (tuple(hs) if hs else None)   # 354: mehrdeutig → bei der ersten Bewegung
         if h is None:
             off = self._off(x)
-            h = "move" if abs(off) <= self.hout else None
+            h = "move" if self._inside(off) else None
             if h is None:                                       # Klick daneben: Mitte dorthin
                 self.hc = (self.hc + off) % 360.0
                 self.update()
@@ -1200,17 +1267,29 @@ class HueBar(QWidget):
         x = e.position().x()
         if self._drag is None:
             self.setCursor(Qt.SizeHorCursor if self._hit(x) else Qt.OpenHandCursor
-                           if abs(self._off(x)) <= self.hout else Qt.PointingHandCursor)
+                           if self._inside(self._off(x)) else Qt.PointingHandCursor)
             return
         kind, x0, hc0 = self._drag
-        off = abs(self._off(x))
-        if kind == "in":
-            self.hin = min(180.0, off)
-            self.hout = max(self.hout, self.hin)
-        elif kind == "out":
-            self.hout = min(180.0, max(off, self.hin))
-        else:
+        if isinstance(kind, tuple):                             # 354: Griff nach der Zugrichtung wählen
+            if abs(x - x0) < 1.0:
+                return
+            kind = self._choose(list(kind), x - x0)
+            self._drag = (kind, x0, hc0)
+        if kind == "move":
             self.hc = (hc0 - (self._off(x) - self._off(x0))) % 360.0
+        else:
+            off = self._off(x)
+            val = min(180.0, max(0.0, -off if kind.endswith("_l") else off))
+            both = bool(e.modifiers() & Qt.ShiftModifier)
+            sides = ("l", "r") if both else (kind[-1],)
+            for sd in sides:
+                kin, kout = ("hin", "hout") if sd == "l" else ("hin_r", "hout_r")
+                if kind.startswith("in"):
+                    setattr(self, kin, val)
+                    setattr(self, kout, max(getattr(self, kout), val))
+                else:                                           # 354: äußerer schiebt den inneren nach innen mit
+                    setattr(self, kout, val)
+                    setattr(self, kin, min(getattr(self, kin), val))
         self.update()
         self.changed.emit()
 
@@ -1270,27 +1349,71 @@ class SelectiveSection(QWidget):
         cl.setContentsMargins(0, 0, 0, 0)
         self.hue = HueBar()
         self.hue.changed.connect(self._hue_changed)
-        cl.addWidget(self.hue, 0, 0, 1, 6)
+        hrow = QWidget()                                        # 355: ◀ Balken ▶
+        hl = QHBoxLayout(hrow)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(2)
+        self.b_hl, self.b_hr = QPushButton(), QPushButton()
+        for b, sign, tip in ((self.b_hl, -1, "Bereich zu den Farben links verschieben (Farbton −1°)"),
+                             (self.b_hr, 1, "Bereich zu den Farben rechts verschieben (Farbton +1°)")):
+            b.setIcon(_side_arrow(self.palette().color(self.foregroundRole()), sign < 0))
+            b.setFixedSize(20, 22)
+            b.setAutoRepeat(True)
+            b.setAutoRepeatDelay(350)
+            b.setAutoRepeatInterval(60)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setToolTip(tip + " – Umschalt: 10°, Gedrückthalten wiederholt schneller; auch ←/→ im Balken")
+            b.clicked.connect(lambda _c=False, b=b, sign=sign: self._nudge(b, sign))
+        def _col(b):                                            # Höhe = Farbstreifen des Balkens (oben 4 px, 20 px hoch)
+            w = QWidget()
+            v = QVBoxLayout(w)
+            v.setContentsMargins(0, 3, 0, 0)
+            v.addWidget(b)
+            v.addStretch(1)
+            return w
+        hl.addWidget(_col(self.b_hl))
+        hl.addWidget(self.hue, 1)
+        hl.addWidget(_col(self.b_hr))
+        cl.addWidget(hrow, 0, 0, 1, 6)
         self.sp_hc, self.sp_hin, self.sp_hout = QSpinBox(), QSpinBox(), QSpinBox()
+        self.sp_hin_r, self.sp_hout_r = QSpinBox(), QSpinBox()            # 353: rechte Seite
         self.sp_minc, self.sp_llo, self.sp_lhi = QSpinBox(), QSpinBox(), QSpinBox()
         for sp, lo, hi, suf in ((self.sp_hc, 0, 359, "°"), (self.sp_hin, 0, 180, "°"), (self.sp_hout, 0, 180, "°"),
+                                (self.sp_hin_r, 0, 180, "°"), (self.sp_hout_r, 0, 180, "°"),
                                 (self.sp_minc, 0, 100, ""), (self.sp_llo, 0, 100, ""), (self.sp_lhi, 0, 100, "")):
+            sp.setProperty("pfNeutral", {id(self.sp_hin): 15, id(self.sp_hout): 45, id(self.sp_hin_r): 15,
+                                         id(self.sp_hout_r): 45, id(self.sp_minc): 10,
+                                         id(self.sp_lhi): 100}.get(id(sp), 0))     # 351
             sp.setRange(lo, hi)
             sp.setSuffix(suf)
             sp.valueChanged.connect(self._custom_spins)
         self.sp_hc.setWrapping(True)
+        def pair(a, b):                         # 353: links | rechts
+            w = QWidget()
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(4)
+            for sp, pre, tip in ((a, "L ", "links der Mitte (Balken links)"), (b, "R ", "rechts der Mitte (Balken rechts)")):
+                sp.setPrefix(pre)
+                sp.setToolTip(tip)
+                sp.setMinimumWidth(56)
+                h.addWidget(sp, 1)
+            return w
         cells = ((("Farbton:", self.sp_hc, "Mitte des Bereichs (Farbton in LCh)"),
                   ("Mind.-Sättigung:", self.sp_minc, "Buntheit (Chroma), unter der nichts erfasst wird – hält Grau und "
                                                      "fast neutrale Töne heraus")),
-                 (("± voll:", self.sp_hin, "halbe Breite des voll erfassten Bereichs"),
+                 (("Voll:", pair(self.sp_hin, self.sp_hin_r), "Abstand von der Mitte, bis zu dem voll erfasst wird – links "
+                                                              "und rechts getrennt (Umschalt beim Ziehen im Balken: beide "
+                                                              "gleich)"),
                   ("Helligkeit ab:", self.sp_llo, "nur Pixel ab dieser Helligkeit (L*)")),
-                 (("± Übergang:", self.sp_hout, "bis hierhin läuft die Wirkung weich aus"),
+                 (("Übergang:", pair(self.sp_hout, self.sp_hout_r), "bis hierhin läuft die Wirkung weich aus – links und "
+                                                                    "rechts getrennt"),
                   ("Helligkeit bis:", self.sp_lhi, "nur Pixel bis zu dieser Helligkeit (L*)")))
-        for r, pair in enumerate(cells):
-            for c, (t, sp, tip) in enumerate(pair):
+        for r, row_ in enumerate(cells):
+            for c, (t, sp, tip) in enumerate(row_):
                 lb = QLabel(t)
                 lb.setToolTip(tip)
-                sp.setMinimumWidth(64)
+                sp.setMinimumWidth(64 if isinstance(sp, QSpinBox) else 120)
                 cl.addWidget(lb, r + 1, 2 * c)
                 cl.addWidget(sp, r + 1, 2 * c + 1)
         cl.setColumnStretch(1, 1)
@@ -1328,7 +1451,8 @@ class SelectiveSection(QWidget):
         crow.addStretch(1)
         self.b_tone = QPushButton("⌖ Ton übernehmen")
         self.b_tone.setCheckable(True)
-        self.b_tone.setToolTip("Im Bild „vorher“ klicken: Farbton und Sättigung dieser Stelle zum Färben übernehmen")
+        self.b_tone.setToolTip("Im Bild „vorher“ oder „nachher“ klicken: Farbton und Sättigung dieser Stelle zum Färben "
+                               "übernehmen")
         self.b_tone.toggled.connect(self.toneToggled.emit)
         crow.addWidget(self.b_tone)
         ga.addLayout(crow, 0, 0, 1, 3)
@@ -1419,10 +1543,12 @@ class SelectiveSection(QWidget):
             self.sp_hc.setValue(int(round(e[9])) % 360)
             self.sp_hin.setValue(int(round(e[10])))
             self.sp_hout.setValue(int(round(e[11])))
+            self.sp_hin_r.setValue(int(round(e[18])))
+            self.sp_hout_r.setValue(int(round(e[19])))
             self.sp_minc.setValue(int(round(e[12])))
             self.sp_llo.setValue(int(round(e[13])))
             self.sp_lhi.setValue(int(round(e[14])))
-            self.hue.set_range(e[9], e[10], e[11])
+            self.hue.set_range(e[9], e[10], e[11], e[18], e[19])
         finally:
             self._guard = False
 
@@ -1437,6 +1563,7 @@ class SelectiveSection(QWidget):
         self._emit()
 
     def _ranges(self, col):
+        self.sl[2].setProperty("pfNeutral", 25 if col else 0)     # 351: Färben – Sättigung 25 wie Photoshop
         for k, (lo, hi) in ({1: (0, 359), 2: (0, 100)} if col else {1: (-180, 180), 2: (-100, 100)}).items():
             self.sl[k].setRange(lo, hi)
             if k in self.slw:
@@ -1481,16 +1608,29 @@ class SelectiveSection(QWidget):
         self._cur()[8] = self.b_rel.isChecked()
         self._emit()
 
+    def _nudge(self, b, sign):
+        """355: Klick/Wiederholung auf ◀/▶ – 1°, nach 10 Wiederholungen 2°, nach 25 5°; Umschalt 10°."""
+        n = getattr(b, "_pf_rep", 0) if b.isDown() else 0     # isDown nur während der Wiederholung
+        b._pf_rep = n + 1
+        if QApplication.keyboardModifiers() & Qt.ShiftModifier:
+            step = 10.0
+        else:
+            step = 5.0 if n >= 25 else 2.0 if n >= 10 else 1.0
+        self.hue.shift(sign * step)
+
     def _hue_changed(self):
         if self._guard:
             return
         c = self._cur()
         c[9], c[10], c[11] = self.hue.hc, self.hue.hin, self.hue.hout
+        c[18], c[19] = self.hue.hin_r, self.hue.hout_r
         self._guard = True
         try:
             self.sp_hc.setValue(int(round(c[9])) % 360)
             self.sp_hin.setValue(int(round(c[10])))
             self.sp_hout.setValue(int(round(c[11])))
+            self.sp_hin_r.setValue(int(round(c[18])))
+            self.sp_hout_r.setValue(int(round(c[19])))
         finally:
             self._guard = False
         self._emit()
@@ -1501,9 +1641,21 @@ class SelectiveSection(QWidget):
         c = self._cur()
         c[9], c[10] = float(self.sp_hc.value()), float(self.sp_hin.value())
         c[11] = float(max(self.sp_hout.value(), self.sp_hin.value()))
+        c[18] = float(self.sp_hin_r.value())
+        c[19] = float(max(self.sp_hout_r.value(), self.sp_hin_r.value()))
         c[12] = float(self.sp_minc.value())
         c[13], c[14] = float(self.sp_llo.value()), float(max(self.sp_lhi.value(), self.sp_llo.value()))
-        self.hue.set_range(c[9], c[10], c[11])
+        self._guard = True                      # 352: nachgezogene Werte auch in den Feldern zeigen
+        try:
+            if self.sp_hout.value() != int(round(c[11])):
+                self.sp_hout.setValue(int(round(c[11])))
+            if self.sp_hout_r.value() != int(round(c[19])):
+                self.sp_hout_r.setValue(int(round(c[19])))
+            if self.sp_lhi.value() != int(round(c[14])):
+                self.sp_lhi.setValue(int(round(c[14])))
+        finally:
+            self._guard = False
+        self.hue.set_range(c[9], c[10], c[11], c[18], c[19])
         self._emit()
 
     def _emit(self):
@@ -1532,18 +1684,21 @@ class SelectiveSection(QWidget):
             c = self._cur()
             h = probe["h"]
             if mods & (Qt.ShiftModifier | Qt.AltModifier):
-                d = abs((h - c[9] + 180.0) % 360.0 - 180.0)
+                ds = (h - c[9] + 180.0) % 360.0 - 180.0
+                d = abs(ds)
+                ii, io = (18, 19) if ds >= 0 else (10, 11)     # 353: nur die Seite der angeklickten Farbe
                 if mods & Qt.ShiftModifier:
-                    c[10] = min(180.0, max(c[10], d + 3.0))
+                    c[ii] = min(180.0, max(c[ii], d + 3.0))
                 else:
-                    c[10] = max(0.0, min(c[10], d - 3.0))
-                c[11] = max(c[11], c[10] + 10.0)
+                    c[ii] = max(0.0, min(c[ii], d - 3.0))
+                c[io] = min(180.0, max(c[io], c[ii] + 10.0))
             else:
-                c[9], c[10], c[11] = h, 12.0, 35.0
+                c[9], c[10], c[11], c[18], c[19] = h, 12.0, 35.0, 12.0, 35.0
                 c[12] = float(round(max(3.0, min(probe["C"] * 0.5, 30.0))))
             self._load()
             self._emit()
-            return f"Eigener Bereich: Farbton {c[9]:.0f}°, ± {c[10]:.0f}° (Übergang ± {c[11]:.0f}°)"
+            return (f"Eigener Bereich: Farbton {c[9]:.0f}°, voll links {c[10]:.0f}° / rechts {c[18]:.0f}° "
+                    f"(Übergang {c[11]:.0f}° / {c[19]:.0f}°)")
         fx = probe["fixed"]
         best = max(fx, key=fx.get)
         self.cb.setCurrentIndex(self.cb.findData(best))
@@ -1761,6 +1916,17 @@ class AdjustDialog(QDialog):
         self._rtimer.timeout.connect(self._retouch_preview)
         self._loupe_changed()
         self.resize(1120, 800)
+        g = str(getattr(settings, "adjust_geom", "") or "") if settings is not None else ""
+        if g:                                       # 351: Größe/Lage vom letzten Mal
+            try:
+                from PySide6.QtCore import QByteArray
+                self.restoreGeometry(QByteArray.fromBase64(g.encode("ascii")))
+            except Exception:
+                pass
+        for sp, n in ((self.sp_iw, 255.0), (self.sp_g, 1.0), (self.sp_ow, 255.0), (self.sp_gamt, imgedit.GRAIN_DEFAULT[0]),
+                      (self.sp_gmm, imgedit.GRAIN_DEFAULT[1]), (self.sp_gview, 0.5), (self.sp_gscr, 0.5),
+                      (self.sp_rsize, 3.0), (self.sp_rhard, 60), (self.sp_rop, 100)):
+            sp.setProperty("pfNeutral", n)          # 351: Doppelklick = Neutralwert
         self._item_changed()
 
     # ---- Kanäle ------------------------------------------------------------
@@ -1889,7 +2055,12 @@ class AdjustDialog(QDialog):
             return
         if self._pick == "tone":                      # 350: Ton übernehmen (Färben)
             try:
-                probe = imgedit.sel_probe(e["small"], e["sinfo"], x, y, e["inv"], e["prof"])
+                aft = getattr(self, "_after_rgb", None)
+                if self.sender() is self.im_after and aft is not None and aft.shape[:2] == e["small"].shape[:2]:
+                    # 352: auch im Bild „nachher“ (angezeigte RGB-Farbe, ohne „Auswahl zeigen“)
+                    probe = imgedit.sel_probe(aft[..., :3], _RGB_INFO, x, y)
+                else:
+                    probe = imgedit.sel_probe(e["small"], e["sinfo"], x, y, e["inv"], e["prof"])
                 self._pick_msg = self.selsec.picked_tone(probe)
             except Exception as ex:
                 self._pick_msg = f"⚠ {ex}"
@@ -1943,12 +2114,23 @@ class AdjustDialog(QDialog):
         e = self._entry()
         if e is None:
             return
+        vals = self.values()
         try:
-            before, after, note = self.preview_fn(e, self.values())
+            before, after, note = self.preview_fn(e, vals)
         except Exception as ex:
             self.lbl_note.setText(f"⚠ {ex}")
             return
+        self._after_rgb = after                         # 352: für „Ton übernehmen“ im Bild „nachher“
+        ov = self._sel_overlap_note(e, vals)
+        if ov:
+            note = (note + " · " if note else "") + ov
         if self.selsec.cb_show.isChecked() and not self.selsec.body.isHidden():
+            only = imgedit.norm_vals(tuple(vals[:6]) + ((self.selsec.entry(),),))
+            if only[6] != vals[6]:                      # 352: nur die Wirkung des gewählten Bereichs zeigen
+                try:
+                    after = self.preview_fn(e, only)[1]
+                except Exception:
+                    pass
             after = self._sel_overlay(e, after)        # 346: Auswahl zeigen
         self.im_before.set_image(pixmap(before))
         self.im_after.set_image(pixmap(after))
@@ -1963,6 +2145,19 @@ class AdjustDialog(QDialog):
             self._gtimer.start()
         elif self.tabs.currentIndex() == 2:
             self._rtimer.start()
+
+    def _sel_overlap_note(self, e, vals):
+        """352: Hinweis, wenn aktive Bereiche dieselben Pixel stark erfassen."""
+        if len(vals[6]) < 2 or "small" not in e:
+            return ""
+        try:
+            pairs = imgedit.sel_overlaps(imgedit.unit_values(e["small"], e["inv"]), e["sinfo"], vals[6], e["prof"])
+        except Exception:
+            return ""
+        if not pairs:
+            return ""
+        return ("Bereiche überlappen: " + ", ".join(f"{a} + {b}" for a, b in pairs[:3])
+                + (" …" if len(pairs) > 3 else "") + " – Farbton/Sättigung/Helligkeit dort gemittelt, C/M/Y/K addiert")
 
     def _sel_overlay(self, e, after):
         """Gewählten Bereich hervorheben: außerhalb grau, im Bereich das Bild „nachher“."""
@@ -2644,6 +2839,10 @@ class AdjustDialog(QDialog):
 
     def store(self, settings):
         """Vorgaben der Körnung und der Ansicht merken."""
+        try:                                        # 351: Fenstergröße/-lage
+            settings.adjust_geom = bytes(self.saveGeometry().toBase64()).decode("ascii")
+        except Exception:
+            pass
         if self.gb_grain.isChecked():
             settings.grain_amt = round(float(self.sp_gamt.value()), 1)
             settings.grain_mm = round(float(self.sp_gmm.value()), 2)

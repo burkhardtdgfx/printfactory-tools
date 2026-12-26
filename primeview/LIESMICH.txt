@@ -1,5 +1,52 @@
-﻿PrimeView 1.16.36 – PDF-Viewer und Produktionsvorbereitung (bis 1.7.14: PageView)
+﻿PrimeView 1.16.40 – PDF-Viewer und Produktionsvorbereitung (bis 1.7.14: PageView)
 ================================================================================
+
+NEU IN 1.16.40
+--------------
+- Farbtonbalken (selektive Farbe, eigener Bereich): ◀/▶-Schaltflächen links und rechts verschieben den ganzen Bereich um
+  1° (Umschalt: 10°), Gedrückthalten wiederholt mit steigender Schrittweite (2°, dann 5°); hat der Balken den Fokus,
+  gehen auch die Pfeiltasten ←/→. Die Breiten links/rechts bleiben erhalten (355).
+- Liegen innerer und äußerer Griff übereinander, entscheidet die Zugrichtung: nach außen bewegt sich der äußere, nach
+  innen der innere (bisher ging links nach innen nichts). Den äußeren Griff über den inneren nach innen ziehen schiebt
+  den inneren mit (354).
+
+NEU IN 1.16.39
+--------------
+- Selektive Farbe, eigener Bereich: Farbtonbereich links und rechts der Mitte getrennt (353). Im Farbtonbalken lassen
+  sich alle vier Griffe einzeln ziehen; mit Umschalt zieht die andere Seite gleich mit (wie bisher), Ziehen in der Mitte
+  verschiebt den ganzen Bereich. Felder „Voll: L … R …“ und „Übergang: L … R …“. Die Pipette „Wählen“ erweitert
+  (Umschalt+Klick) bzw. verkleinert (Alt+Klick) nur die Seite, auf der die angeklickte Farbe liegt. Bestehende
+  Bearbeitungen bleiben unverändert (rechts = links).
+
+NEU IN 1.16.38
+--------------
+- Selektive Farbe: alle Bereiche rechnen ihre Änderung vom selben Ausgangsbild – die Reihenfolge spielt keine Rolle
+  mehr, kein Bereich überschreibt einen anderen (352). Bisher gewann bei überlappenden Bereichen immer der spätere
+  (z. B. „Eigener Bereich 3“ über „Eigener Bereich 1“). C/M/Y/K-Änderungen addieren sich wie in Photoshop; Farbton,
+  Sättigung, Helligkeit und Färben werden, wo sich Bereiche überlappen, nach Gewicht gemittelt. Unter den Bildern
+  steht dann „Bereiche überlappen: …“.
+- „Auswahl zeigen“ zeigt nur noch die Wirkung des gewählten Bereichs (die anderen Bereiche bleiben dabei aus).
+- „Ton übernehmen“ (Färben) geht auch im Bild „nachher“.
+- CMYK-Bilder: die festen Bereiche (Rot … Schwarz) richten sich wie in Photoshop nach den Kanalwerten – reines Magenta
+  ist jetzt voll „Magenta“ (bisher über das Profil zu 42 % „Rot“), Cyan voll „Cyan“. Das Profil dient nur noch für die
+  eigenen Bereiche und für Farbton/Sättigung/Helligkeit.
+- Eigener Bereich: wird „± voll“ größer als „± Übergang“ bzw. „Helligkeit ab“ größer als „bis“ gestellt, zeigt das
+  andere Feld jetzt den nachgezogenen Wert.
+- CMYK: ist das Profil nicht nutzbar, rechnen Farbton/Sättigung/Helligkeit mit der Näherung ohne Profil (mit Hinweis)
+  statt stillschweigend nichts zu tun.
+- Nebenbei: bei RGB-Bildern bleiben Pixel außerhalb aller Bereiche jetzt exakt unverändert (bisher kleinste
+  Rundungsabweichungen durch die Lab-Umrechnung des ganzen Bildes).
+
+NEU IN 1.16.37
+--------------
+- „Bild bearbeiten“ merkt sich Fenstergröße und -lage und öffnet beim nächsten Mal wieder so (351).
+- Doppelklick in ein Zahlenfeld setzt den Neutralwert (351; pf_style.py STYLE_VERSION 5, kommt in die anderen Programme
+  mit deren nächster Version): Helligkeit, Kontrast, Sättigung, Farbton usw. → 0, Weißpunkt Ein-/Ausgabe → 255,
+  Gamma → 1,00, Körnung → Vorgaben (2,5 % / 0,35 mm), Retusche → Pinsel 3 %, Härte 60 %, Deckkraft 100 %, Färben-Sättigung
+  → 25, eigener Bereich → ± voll 15°, ± Übergang 45°, Mindestsättigung 10, Helligkeit bis 100, Überfüllung → 2 mm.
+  Felder ohne eigenen Neutralwert: 0, sonst (wenn 0 nicht erlaubt) der Wert beim Öffnen. Lage und Größe der Objekte
+  bzw. des Beschnittrahmens (X/Y/B/H) setzt der Doppelklick nicht zurück; Felder ohne Pfeile (Seitennummer) ebenfalls
+  nicht. Doppelklick auf die Pfeile wirkt wie zwei Klicks. Danach ist der Text markiert – Tippen ersetzt ihn.
 
 NEU IN 1.16.36
 --------------

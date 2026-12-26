@@ -11,7 +11,7 @@ from PySide6.QtCore import Qt, QPointF, QObject, QEvent, QTimer, QRectF
 from PySide6.QtGui import QColor, QGuiApplication, QPalette, QPixmap, QPainter, QPolygonF
 from PySide6.QtWidgets import QApplication, QAbstractSpinBox, QDoubleSpinBox, QLineEdit, QStyle, QStyleOptionSpinBox
 
-STYLE_VERSION = 4
+STYLE_VERSION = 5
 LIVE_DELAY_MS = 450      # Zahlenfelder ohne Sofortübernahme: Wert nach dieser Tipp-Pause übernehmen
 SPIN_BTN_W = 24          # Breite der Pfeilspalte der Zahlenfelder (STYLE_VERSION 4, vorher Qt-Standard ≈ 16)
 DRAG_PX = 4              # Ziehleiste: ein Schritt je so viele Pixel Mausweg
@@ -246,7 +246,10 @@ class _InputHelper(QObject):
     - Ziehleiste (STYLE_VERSION 4, wie CorelDRAW): Steht die Maus über einem Zahlenfeld, erscheint zwischen Pfeil hoch
       und Pfeil runter eine kurze Linie; daran zieht man den Wert hoch (größer) und runter (kleiner), ein Schritt je
       DRAG_PX Pixel über stepBy (eigene Schrittweiten des Felds gelten), Umschalt = 10 Schritte, Strg = Zehntelschritt
-      (Kommazahlen), Esc beim Ziehen = Startwert."""
+      (Kommazahlen), Esc beim Ziehen = Startwert.
+    - Doppelklick in den Text eines Zahlenfelds (STYLE_VERSION 5) setzt den Neutralwert: Eigenschaft „pfNeutral“ des
+      Felds (vom Programm gesetzt, wo 0 nicht neutral ist), sonst 0, wenn erlaubt, sonst der Wert beim ersten Anzeigen.
+      Felder mit „pfNoReset“ (z. B. Lage/Größe), ohne Pfeile, gesperrte und schreibgeschützte bleiben unverändert."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -283,6 +286,15 @@ class _InputHelper(QObject):
         line = QRectF(col.left() + (col.width() - 12) / 2.0, cy - 1, 12, 2)
         zone = max(3.0, h * 0.16)
         return col, line, QRectF(col.left(), cy - zone, col.width(), 2 * zone)
+
+    def _grip_rect_col(self, sb, ev):
+        """Liegt der Doppelklick in der Pfeilspalte (dort bleiben zwei Klicks zwei Schritte)?"""
+        try:
+            up, dn = self._buttons(sb)
+            p = ev.position().toPoint()
+            return up.contains(p) or dn.contains(p)
+        except Exception:
+            return False
 
     def _paint_grip(self, sb, ev):
         sb.event(ev)                # erst das Feld selbst malen, dann die Linie darüber
@@ -374,8 +386,40 @@ class _InputHelper(QObject):
             except RuntimeError:
                 pass
 
+    # ---- Doppelklick = Neutralwert (STYLE_VERSION 5) ----------------------------------------------------------------
+    @staticmethod
+    def neutral_of(sb):
+        """Neutralwert eines Zahlenfelds oder None (kein Zurücksetzen)."""
+        if not hasattr(sb, "setValue") or not hasattr(sb, "minimum") or sb.property("pfNoReset"):
+            return None
+        n = sb.property("pfNeutral")
+        if n is not None:
+            return n
+        if sb.minimum() <= 0 <= sb.maximum():
+            return 0
+        return sb.property("_pf_first")
+
+    def _reset(self, sb):
+        if not sb.isEnabled() or sb.isReadOnly() or not self._grip_ok(sb):
+            return False
+        n = self.neutral_of(sb)
+        if n is None:
+            return False
+        sb.setValue(type(sb.value())(n))
+        QTimer.singleShot(0, lambda sb=sb: self._select_all(sb))
+        return True
+
     def eventFilter(self, obj, ev):
         try:
+            t0 = ev.type()
+            if t0 == QEvent.MouseButtonDblClick and ev.button() == Qt.LeftButton:
+                sb = obj if isinstance(obj, QAbstractSpinBox) else (
+                    obj.parent() if isinstance(obj, QLineEdit) and isinstance(obj.parent(), QAbstractSpinBox) else None)
+                if sb is not None and (sb is not obj or not self._grip_rect_col(sb, ev)) and self._reset(sb):
+                    return True
+            elif t0 == QEvent.Show and isinstance(obj, QAbstractSpinBox) and obj.property("_pf_first") is None \
+                    and hasattr(obj, "value"):
+                obj.setProperty("_pf_first", obj.value())
             if isinstance(obj, QAbstractSpinBox) and ev.type() in _GRIP_EVENTS:
                 if self._grip_event(obj, ev):
                     return True

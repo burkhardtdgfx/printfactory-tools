@@ -1142,6 +1142,10 @@ def apply_grain(v, info, g, origin_y=None, W=None, H=None, x0=0, y0=0, noise=Non
 # eigene Bereiche (e1–e3) über Farbton/Buntheit/Helligkeit in LCh (Lab). Farbton/Sättigung/Helligkeit wirken in LCh,
 # C/M/Y/K bei CMYK-Bildern direkt auf den Kanälen (Schwarzaufbau bleibt), bei RGB auf den Gegenfarben (C = 1 − R …,
 # K auf alle drei). Gewicht 0–1 je Pixel – weiche Übergänge; die Bereiche werden vom Stand vor dieser Stufe bestimmt.
+# 352 (1.16.38): alle Bereiche rechnen ihre Änderung vom selben Ausgangsbild (keine Reihenfolge, kein Überschreiben):
+# C/M/Y/K-Änderungen addieren sich wie in Photoshop, Farbton/Sättigung/Helligkeit/Färben werden bei Überlappung
+# (Summe der Gewichte > 1) nach Gewicht gemittelt. Feste Bereiche bei CMYK aus den Kanalwerten (wie Photoshop),
+# das Profil nur für eigene Bereiche und die Lab-Rechnung.
 SEL_FIXED = ("red", "yellow", "green", "cyan", "blue", "magenta", "white", "neutral", "black")
 SEL_CUSTOM = ("e1", "e2", "e3")
 SEL_ALL = "all"             # 350: ganzes Bild (z. B. zum Färben)
@@ -1152,6 +1156,7 @@ SEL_NAMES = {"all": "Alle Farben", "red": "Rot", "yellow": "Gelb", "green": "Gr�
 SEL_DEFAULT = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, True, 0.0, 15.0, 45.0, 10.0, 0.0, 100.0, False, 0.0, 25.0)
 # 350 (1.16.36): Elemente 15–17 = Färben (wie Photoshop „Farbton/Sättigung › Färben“), Farbton 0–360°, Sättigung 0–100
 COLORIZE_C = 0.8            # Sättigung 100 beim Färben = Buntheit C* 80
+# 353 (1.16.39): Elemente 18/19 = voll/Übergang rechts der Mitte (10/11 = links); fehlen sie, gelten die linken Werte
 
 
 def sel_entry(key, vals=None):
@@ -1169,7 +1174,10 @@ def sel_entry(key, vals=None):
     col = bool(v[14])
     ch = round(float(v[15]) % 360.0, 1)
     cs = round(min(max(float(v[16]), 0.0), 100.0), 1)
-    return (str(key), h) + tuple(sl) + (rel, hc, hin, hout, minc, llo, lhi, col, ch, cs)
+    raw = list(vals or ())
+    hin_r = round(min(max(float(raw[17]), 0.0), 180.0), 1) if len(raw) > 17 else hin
+    hout_r = round(min(max(float(raw[18]), hin_r), 180.0), 1) if len(raw) > 18 else max(hout, hin_r)
+    return (str(key), h) + tuple(sl) + (rel, hc, hin, hout, minc, llo, lhi, col, ch, cs, hin_r, hout_r)
 
 
 def sel_active(e):
@@ -1207,13 +1215,18 @@ def _sel_rgb_lab(v, info, prof, need_lab):
                 lab = np.empty(lab8.shape, np.float32)
                 lab[..., 0] = lab8[..., 0].astype(np.float32) * (100.0 / 255.0)
                 lab[..., 1:] = lab8[..., 1:].view(np.int8).astype(np.float32)
-                return _lab_to_srgb(lab).astype(np.float32), lab, ""
+                return _cmyk_dev_rgb(v), lab, ""          # 352: feste Bereiche aus den Kanalwerten
             except Exception:
                 pass
-        k = 1.0 - v[..., 3:4]
-        rgb = (1.0 - v[..., :3]) * k
-        return rgb, (_srgb_to_lab(rgb) if need_lab else None), "Bereiche ohne Profil (Näherung)"
+        rgb = _cmyk_dev_rgb(v)
+        return rgb, (_srgb_to_lab(rgb) if need_lab else None), \
+            ("Eigene Bereiche ohne Profil (Näherung)" if need_lab else "")
     return None, None, "Selektive Farbe nur bei RGB- und CMYK-Bildern"
+
+
+def _cmyk_dev_rgb(v):
+    """352: Gegenfarben der CMYK-Kanäle (1 − C)·(1 − K) … – Grundlage der festen Bereiche wie in Photoshop."""
+    return ((1.0 - v[..., :3]) * (1.0 - v[..., 3:4])).astype(_np().float32)
 
 
 def _fixed_weight(rgb, key):
@@ -1246,14 +1259,16 @@ def _smooth(t):
 def _custom_weight(lab, e):
     np = _np()
     hc, hin, hout, minc, llo, lhi = e[9:15]
+    hin_r, hout_r = (e[18], e[19]) if len(e) > 19 else (hin, hout)
     L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
     C = np.hypot(a, b)
     h = np.degrees(np.arctan2(b, a)) % 360.0
-    d = np.abs((h - hc + 180.0) % 360.0 - 180.0)
-    if hout > hin + 1e-6:
-        wh = 1.0 - _smooth((d - hin) / (hout - hin))
-    else:
-        wh = (d <= hin).astype(np.float32)
+    ds = (h - hc + 180.0) % 360.0 - 180.0              # 353: < 0 links der Mitte, > 0 rechts
+    d = np.abs(ds)
+    hi_ = np.where(ds < 0, hin, hin_r)
+    ho_ = np.where(ds < 0, hout, hout_r)
+    span = ho_ - hi_
+    wh = np.where(span > 1e-6, 1.0 - _smooth((d - hi_) / np.maximum(span, 1e-6)), (d <= hi_).astype(np.float32))
     wc = _smooth((C - (minc - 4.0)) / 8.0) if minc > 0 else np.ones_like(C)
     wl = _smooth((L - (llo - 4.0)) / 8.0) * (1.0 - _smooth((L - (lhi - 4.0)) / 8.0)) \
         if (llo > 0 or lhi < 100) else np.ones_like(L)
@@ -1262,7 +1277,7 @@ def _custom_weight(lab, e):
 
 def selective_weight(v, info, e, prof=None):
     """Gewicht 0–1 je Pixel für Bereich e (Werte 0–1 wie in adjust_array) bzw. None (Bildart nicht möglich)."""
-    e = sel_entry(e[0], e[1:]) if len(e) < 15 else e
+    e = sel_entry(e[0], e[1:]) if len(e) < 20 else e
     custom = e[0] in SEL_CUSTOM
     rgb, lab, _n = _sel_rgb_lab(v, info, prof, custom)
     if rgb is None:
@@ -1325,7 +1340,9 @@ def _lch_adjust(lab, w, e):
 
 
 def apply_selective(v, info, sel, prof=None):
-    """Selektive Farbkorrektur auf v (0–1 wie gespeichert nach /Decode, CMYK = Farbauftrag). Rückgabe (v, Hinweis)."""
+    """Selektive Farbkorrektur auf v (0–1 wie gespeichert nach /Decode, CMYK = Farbauftrag). Rückgabe (v, Hinweis).
+    352: alle Bereiche vom selben Ausgangsbild – C/M/Y/K-Änderungen addiert, Farbton/Sättigung/Helligkeit/Färben bei
+    Überlappung nach Gewicht gemittelt."""
     np = _np()
     sel = norm_selective(sel)
     if not sel:
@@ -1335,23 +1352,28 @@ def apply_selective(v, info, sel, prof=None):
     rgb, lab, note = _sel_rgb_lab(v, info, prof, custom)
     if rgb is None:
         return v, note
+    is_cmyk = fam == "cmyk" and n == 4
+    v0 = v.astype(np.float32, copy=True)
     ws = [(e, _custom_weight(lab, e) if e[0] in SEL_CUSTOM else _fixed_weight(rgb, e[0]).astype(np.float32))
           for e in sel]
-    v = v.astype(np.float32, copy=True)
-    is_cmyk = fam == "cmyk" and n == 4
-    for e, w in ws:
-        if not np.any(w > 1e-4):
-            continue
-        hsl = abs(e[1]) >= 0.05 or abs(e[2]) >= 0.05 or abs(e[3]) >= 0.05 or bool(e[15])
-        if hsl:
-            if not is_cmyk:
-                v = _lab_to_srgb(_lch_adjust(_srgb_to_lab(v), w, e)).astype(np.float32)
-            elif prof:
+    ws = [(e, np.clip(w, 0.0, 1.0)) for e, w in ws if np.any(w > 1e-4)]
+    hsl_of = lambda e: abs(e[1]) >= 0.05 or abs(e[2]) >= 0.05 or abs(e[3]) >= 0.05 or bool(e[15])
+    d_hsl = np.zeros_like(v0)
+    w_hsl = np.zeros(v0.shape[:2], np.float32)
+    d_cmyk = np.zeros_like(v0)
+    hs = [(e, w) for e, w in ws if hsl_of(e)]
+    if hs:
+        conv = None                                     # Ausgangsbild einmal nach Lab: (lab, base, to_dev)
+        if not is_cmyk:
+            lab0 = _srgb_to_lab(v0)
+            conv = (lab0, _lab_to_srgb(lab0).astype(np.float32), lambda nl: _lab_to_srgb(nl).astype(np.float32))
+        else:
+            if prof:
                 try:
                     Image = upscale._pil()
                     from PIL import ImageCms
                     fwd, back = _icc_transforms(prof, "CMYK")
-                    a8 = np.clip(np.rint(v * 255.0), 0, 255).astype(np.uint8)
+                    a8 = np.clip(np.rint(v0 * 255.0), 0, 255).astype(np.uint8)
                     lab8 = np.asarray(ImageCms.applyTransform(Image.fromarray(np.ascontiguousarray(a8), "CMYK"),
                                                               fwd)).copy()
                     lab_c = np.empty(lab8.shape, np.float32)
@@ -1359,37 +1381,71 @@ def apply_selective(v, info, sel, prof=None):
                     lab_c[..., 1:] = lab8[..., 1:].view(np.int8).astype(np.float32)
                     base = np.asarray(ImageCms.applyTransform(Image.fromarray(lab8, "LAB"), back),
                                       dtype=np.float32) / 255.0
-                    nl = _lch_adjust(lab_c, w, e)
-                    lab8[..., 0] = np.clip(np.rint(nl[..., 0] * 2.55), 0, 255).astype(np.uint8)
-                    lab8[..., 1:] = np.clip(np.rint(nl[..., 1:]), -128, 127).astype(np.int8).view(np.uint8)
-                    new = np.asarray(ImageCms.applyTransform(Image.fromarray(lab8, "LAB"), back),
-                                     dtype=np.float32) / 255.0
-                    # nur die Änderung übertragen: Schwarzaufbau und Pixel außerhalb des Bereichs bleiben
-                    v = np.clip(v + (new - base), 0.0, 1.0)
+
+                    def to_dev(nl, back=back, shape=lab8.shape):
+                        l8 = np.empty(shape, np.uint8)
+                        l8[..., 0] = np.clip(np.rint(nl[..., 0] * 2.55), 0, 255).astype(np.uint8)
+                        l8[..., 1:] = np.clip(np.rint(nl[..., 1:]), -128, 127).astype(np.int8).view(np.uint8)
+                        return np.asarray(ImageCms.applyTransform(Image.fromarray(l8, "LAB"), back),
+                                          dtype=np.float32) / 255.0
+                    conv = (lab_c, base, to_dev)
                     note = note or "Farbton/Sättigung/Helligkeit bei CMYK über Lab (Änderung je Kanal übertragen)"
                 except Exception:
-                    pass
-            else:                                       # ohne Profil: auf C/M/Y als RGB, Schwarz bleibt
-                rgb3 = 1.0 - v[..., :3]
-                v[..., :3] = 1.0 - _lab_to_srgb(_lch_adjust(_srgb_to_lab(rgb3), w, e)).astype(np.float32)
+                    conv = None
+                    note = "CMYK-Profil nicht nutzbar – Farbton/Sättigung/Helligkeit als Näherung ohne Profil"
+            if conv is None:                            # ohne Profil: auf C/M/Y als RGB, Schwarz bleibt
+                rgb3 = 1.0 - v0[..., :3]
+                lab0 = _srgb_to_lab(rgb3)
+                base4 = v0.copy()
+                base4[..., :3] = 1.0 - _lab_to_srgb(lab0).astype(np.float32)
+
+                def to_dev(nl, v0=v0):
+                    out = v0.copy()
+                    out[..., :3] = 1.0 - _lab_to_srgb(nl).astype(np.float32)
+                    return out
+                conv = (lab0, base4, to_dev)
                 note = note or "Farbton/Sättigung/Helligkeit bei CMYK ohne Profil (Näherung)"
+        lab0, base, to_dev = conv
+        for e, w in hs:
+            d_hsl += to_dev(_lch_adjust(lab0, w, e)) - base
+            w_hsl += w
+        d_hsl /= np.maximum(1.0, w_hsl)[..., None]      # Überlappung: Mittelwert statt Summe
+    for e, w in ws:
         adj = e[4:8]
-        if any(abs(x) >= 0.05 for x in adj):
-            rel = e[8]
-            if is_cmyk:
-                for i in range(4):
-                    if abs(adj[i]) >= 0.05:
-                        cur = v[..., i]
-                        d = adj[i] / 100.0 * (cur if rel else 1.0)
-                        v[..., i] = np.clip(cur + w * d, 0.0, 1.0)
-            elif fam == "rgb" and n == 3:
-                for i in range(3):
-                    a_ = adj[i] + adj[3]
-                    if abs(a_) >= 0.05:
-                        cur = 1.0 - v[..., i]
-                        d = a_ / 100.0 * (cur if rel else 1.0)
-                        v[..., i] = 1.0 - np.clip(cur + w * d, 0.0, 1.0)
-    return np.clip(v, 0.0, 1.0), note
+        if not any(abs(x) >= 0.05 for x in adj):
+            continue
+        rel = e[8]
+        if is_cmyk:
+            for i in range(4):
+                if abs(adj[i]) >= 0.05:
+                    d_cmyk[..., i] += w * adj[i] / 100.0 * (v0[..., i] if rel else 1.0)
+        elif fam == "rgb" and n == 3:
+            for i in range(3):
+                a_ = adj[i] + adj[3]
+                if abs(a_) >= 0.05:                     # Gegenfarbe 1 − R … ändern
+                    d_cmyk[..., i] -= w * a_ / 100.0 * ((1.0 - v0[..., i]) if rel else 1.0)
+    return np.clip(v0 + d_hsl + d_cmyk, 0.0, 1.0), note
+
+
+def sel_overlaps(v, info, sel, prof=None, frac=0.005):
+    """352: Paare aktiver Bereiche, die dieselben Pixel stark erfassen (beide Gewichte ≥ 0,5 auf mindestens frac
+    des Bildes) – [(Name, Name)]."""
+    np = _np()
+    sel = norm_selective(sel)
+    if len(sel) < 2:
+        return []
+    custom = any(e[0] in SEL_CUSTOM for e in sel)
+    rgb, lab, _n = _sel_rgb_lab(v, info, prof, custom)
+    if rgb is None:
+        return []
+    ws = [(e[0], (_custom_weight(lab, e) if e[0] in SEL_CUSTOM else _fixed_weight(rgb, e[0])) >= 0.5)
+          for e in sel if e[0] != SEL_ALL]
+    out = []
+    for i in range(len(ws)):
+        for j in range(i + 1, len(ws)):
+            if float(np.mean(ws[i][1] & ws[j][1])) >= frac:
+                out.append((SEL_NAMES[ws[i][0]], SEL_NAMES[ws[j][0]]))
+    return out
 
 
 def sel_probe(arr, info, x, y, inverted=None, prof=None):

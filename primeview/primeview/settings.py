@@ -162,6 +162,7 @@ class Settings:
     grain_auto: bool = True             # … nur glatte Flächen
     grain_view_m: float = 0.5           # … Vorschau: Betrachtungsabstand in m
     adjust_loupe: bool = True           # Bild bearbeiten: Lupe über den Vorschaubildern (seit 1.9.11)
+    adjust_geom: str = ""               # 351: Größe/Lage des Fensters „Bild bearbeiten“ (Qt saveGeometry, Base64)
     retouch_size: float = 3.0           # Retusche/Kopierstempel: Pinseldurchmesser in % (seit 1.10.1)
     retouch_hard: int = 60              # Retusche: Härte in %
     retouch_opacity: int = 100          # Retusche: Deckkraft in %

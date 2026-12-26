@@ -15,4 +15,5 @@ Versionen: freigegebene Stände stehen in `VERSIONEN.md` (Programm, Version, Com
 eigener Commit mit der Nachricht `<Programm> <Version> freigegeben`. Git-Tags lassen sich aus den Claude-Sitzungen nicht
 anlegen; bei Bedarf auf github.com unter Releases setzen.
 Gemeinsame Module (`pf_style.py`, `spotlib.py`, `spot_rating.py`) immer in allen Ordnern gleich ändern.
-Versionshistorie und Regeln: `claude/VERSIONS.md` im claude.ai-Projekt „Printfactory RIP Software“.
+Versionshistorie, Regeln und Sammellisten: `docs/` (aus dem claude.ai-Projekt „Printfactory RIP Software“).
+Arbeitsregeln für Claude Code: `CLAUDE.md`. Offscreen-Tests: `tests/`.
